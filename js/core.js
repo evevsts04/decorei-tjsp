@@ -1,16 +1,17 @@
 // =========================================================
-// js/core.js — Núcleo do Decorei TJSP (5 Módulos Independentes)
+// js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
 // Firebase Auth + IndexedDB + Firestore Fragmentado + Router
+// Integrado com Dashboard, Contador de Prova e Redação VUNESP
 // =========================================================
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
 const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
-  authDomain: "decoreitjsp.firebaseapp.com",
-  projectId: "decoreitjsp",
-  storageBucket: "decoreitjsp.firebasestorage.app",
-  messagingSenderId: "488268513679",
-  appId: "1:488268513679:web:d8f564b366b59329b88bfa"
+  apiKey: "COLE_SUA_API_KEY_AQUI",
+  authDomain: "SEU_PROJETO.firebaseapp.com",
+  projectId: "SEU_PROJETO",
+  storageBucket: "SEU_PROJETO.firebasestorage.app",
+  messagingSenderId: "SEU_SENDER_ID",
+  appId: "SEU_APP_ID"
 };
 
 const FIREBASE_CFG_LS_KEY = "decorei_tjsp_firebase_config";
@@ -95,40 +96,37 @@ const DEFAULT_BASIC_DISCIPLINES = [
 ];
 
 // =========================================================
-// 3. ESTADO UNIFICADO COM 5 MÓDULOS ISOLADOS
+// 3. ESTADO UNIFICADO COM 6 MÓDULOS ISOLADOS
 // =========================================================
 function createEmptyState() {
   return {
     version: 3,
-    // Módulo 1: Lei Seca
     leiSeca: {
       disciplines: JSON.parse(JSON.stringify(DEFAULT_LEI_DISCIPLINES)),
       trails: [],
       progress: { completedTrails: {}, srs: {}, errors: {} }
     },
-    // Módulo 2: Conhecimentos Básicos (Teoria + Revisão Estratégica + Exercícios)
     basicos: {
       disciplines: JSON.parse(JSON.stringify(DEFAULT_BASIC_DISCIPLINES)),
       trails: [],
       progress: { completedTrails: {}, srs: {} }
     },
-    // Módulo 3: Flashcards (Conhecimentos Básicos)
     flashcards: {
       cards: [],
       srs: {}
     },
-    // Módulo 4: Banco de Questões Independente (Edital TJSP)
     banco: {
       questions: [],
-      history: {},   // { qId: { correct: bool, attempts: n, lastAt: ts } }
-      favorites: {}  // { qId: true }
+      history: {},
+      favorites: {}
     },
-    // Módulo 5: Simulados Exclusivos
     simulados: {
-      exams: [],     // { id, title, durationMin, createdAt, questions: [...] }
-      history: []    // { id, examId, title, date, score, total, pct, byDiscipline }
+      exams: [],
+      history: []
     },
-    // Estatísticas globais e ajustes
+    redacao: {
+      essays: []
+    },
     global: {
       xp: 0,
       streak: 0,
@@ -139,7 +137,9 @@ function createEmptyState() {
       viewMode: "auto",
       showMarks: true,
       prioritizeHighIncidence: true,
-      simulatedDaysOffset: 0
+      simulatedDaysOffset: 0,
+      examName: "Prova Escrevente TJ-SP",
+      examDate: ""
     },
     updatedAt: Date.now()
   };
@@ -200,7 +200,6 @@ const LocalDB = {
     });
   },
 
-  // Tenta migrar trilhas da versão anterior (DecoreiTJSP_DB) automaticamente
   tryReadLegacyV2() {
     return new Promise((resolve) => {
       try {
@@ -250,6 +249,9 @@ const LocalDB = {
         exams: Array.isArray(raw.simulados?.exams) ? raw.simulados.exams : [],
         history: Array.isArray(raw.simulados?.history) ? raw.simulados.history : []
       },
+      redacao: {
+        essays: Array.isArray(raw.redacao?.essays) ? raw.redacao.essays : []
+      },
       global: { ...base.global, ...(raw.global || {}) },
       settings: { ...base.settings, ...(raw.settings || {}) }
     };
@@ -260,7 +262,6 @@ const LocalDB = {
       const saved = await this.get("main_state_v3");
       if (saved) return this.normalizeState(saved);
 
-      // Migração automática do V2 (se existir)
       const legacy = await this.tryReadLegacyV2();
       if (legacy && Array.isArray(legacy.trails)) {
         const migrated = createEmptyState();
@@ -296,7 +297,7 @@ function persistState(syncCloud = true) {
 }
 
 // =========================================================
-// 5. FIRESTORE FRAGMENTADO EM 5 SUBCOLEÇÕES INDEPENDENTES
+// 5. FIRESTORE FRAGMENTADO EM 6 SUBCOLEÇÕES INDEPENDENTES
 // =========================================================
 const CloudSync = {
   busy: false,
@@ -350,12 +351,12 @@ const CloudSync = {
         updatedAt: state.updatedAt || Date.now()
       });
 
-      // 5 subcoleções independentes (evita limite de 1 MB por documento)
       await this.syncCollection(userRef.collection("trilhas"), state.leiSeca.trails);
       await this.syncCollection(userRef.collection("trilhas_basicas"), state.basicos.trails);
       await this.syncCollection(userRef.collection("flashcards"), state.flashcards.cards);
       await this.syncCollection(userRef.collection("banco_questoes"), state.banco.questions);
       await this.syncCollection(userRef.collection("simulados"), state.simulados.exams);
+      await this.syncCollection(userRef.collection("redacoes"), state.redacao.essays);
 
       this.setBadge("☁️ Sincronizado", true);
       if (showToast) UI.toast("Sincronização completa na nuvem!", "success");
@@ -373,14 +374,15 @@ const CloudSync = {
     this.setBadge("☁️ Baixando...", false);
     try {
       const userRef = db.collection("users").doc(currentUser.uid);
-      const [metaDoc, progDoc, leiSnap, basSnap, fcSnap, bqSnap, simSnap] = await Promise.all([
+      const [metaDoc, progDoc, leiSnap, basSnap, fcSnap, bqSnap, simSnap, redSnap] = await Promise.all([
         userRef.collection("dados").doc("meta_v3").get(),
         userRef.collection("dados").doc("progresso_v3").get(),
         userRef.collection("trilhas").get(),
         userRef.collection("trilhas_basicas").get(),
         userRef.collection("flashcards").get(),
         userRef.collection("banco_questoes").get(),
-        userRef.collection("simulados").get()
+        userRef.collection("simulados").get(),
+        userRef.collection("redacoes").get()
       ]);
 
       const readSnap = (s) => { const arr = []; s.forEach(d => arr.push(d.data())); return arr; };
@@ -389,8 +391,9 @@ const CloudSync = {
       const fcCards   = readSnap(fcSnap);
       const bqItems   = readSnap(bqSnap);
       const simExams  = readSnap(simSnap);
+      const redItems  = readSnap(redSnap);
 
-      if (!metaDoc.exists && !leiTrails.length && !basTrails.length && !bqItems.length) {
+      if (!metaDoc.exists && !leiTrails.length && !basTrails.length && !bqItems.length && !redItems.length) {
         await this.pushAll(false);
         return;
       }
@@ -418,6 +421,7 @@ const CloudSync = {
       if (fcCards.length)   state.flashcards.cards = fcCards;
       if (bqItems.length)   state.banco.questions = bqItems;
       if (simExams.length)  state.simulados.exams = simExams;
+      if (redItems.length)  state.redacao.essays = redItems.sort((a, b) => (b.date || 0) - (a.date || 0));
 
       await LocalDB.set("main_state_v3", state);
       this.setBadge("☁️ Sincronizado", true);
@@ -436,7 +440,7 @@ const CloudSync = {
   async wipeCloud() {
     if (!currentUser || !db) return;
     const userRef = db.collection("users").doc(currentUser.uid);
-    const cols = ["trilhas", "trilhas_basicas", "flashcards", "banco_questoes", "simulados"];
+    const cols = ["trilhas", "trilhas_basicas", "flashcards", "banco_questoes", "simulados", "redacoes"];
     for (const c of cols) {
       const snap = await userRef.collection(c).get();
       for (let i = 0; i < snap.docs.length; i += 400) {
@@ -539,6 +543,19 @@ const UI = {
     const buffer = await file.arrayBuffer();
     const result = await mammoth.extractRawText({ arrayBuffer: buffer });
     return result.value || "";
+  },
+
+  async extractDocxHtml(file) {
+    if (typeof mammoth === "undefined") throw new Error("Biblioteca mammoth.js não carregada.");
+    const buffer = await file.arrayBuffer();
+    const [htmlRes, rawRes] = await Promise.all([
+      mammoth.convertToHtml({ arrayBuffer: buffer }),
+      mammoth.extractRawText({ arrayBuffer: buffer })
+    ]);
+    return {
+      html: htmlRes.value || "",
+      rawText: rawRes.value || ""
+    };
   }
 };
 
@@ -635,7 +652,7 @@ const AuthUI = {
 // 7. ROUTER PRINCIPAL & ABA AJUSTES (App)
 // =========================================================
 const App = {
-  tab: "lei-seca",
+  tab: "dashboard",
 
   async init() {
     state = await LocalDB.loadState();
@@ -739,7 +756,7 @@ const App = {
     });
     document.querySelectorAll(".nav-btn-mob").forEach(btn => {
       const active = btn.dataset.tab === this.tab;
-      btn.className = "nav-btn-mob relative flex flex-col items-center py-1 px-1.5 rounded-xl text-[10px] font-bold " + (
+      btn.className = "nav-btn-mob shrink-0 relative flex flex-col items-center py-1 px-2 rounded-xl text-[10px] font-bold " + (
         active ? "text-brand-600 dark:text-brand-400" : "text-slate-500 dark:text-slate-400"
       );
     });
@@ -751,19 +768,18 @@ const App = {
     const container = document.getElementById("mainContent");
     if (!container) return;
 
+    if (this.tab === "dashboard" && window.DashboardModule) return DashboardModule.render(container);
     if (this.tab === "lei-seca" && window.LeiSecaModule) return LeiSecaModule.render(container);
     if (this.tab === "basicos" && window.BasicosModule) return BasicosModule.render(container);
     if (this.tab === "flashcards" && window.FlashcardsModule) return FlashcardsModule.render(container);
     if (this.tab === "banco" && window.BancoModule) return BancoModule.render(container);
     if (this.tab === "simulados" && window.SimuladosModule) return SimuladosModule.render(container);
+    if (this.tab === "redacao" && window.RedacaoModule) return RedacaoModule.render(container);
     if (this.tab === "ajustes") return this.renderAjustes(container);
 
     container.innerHTML = `<div class="p-8 text-center text-sm text-slate-500">Módulo <b>${UI.esc(this.tab)}</b> ainda não carregado. Verifique os arquivos na pasta <code>js/</code>.</div>`;
   },
 
-  // ---------------------------------------------------------
-  // ABA AJUSTES, BACKUP & ZONA DE PERIGO
-  // ---------------------------------------------------------
   toggleHighIncidence() {
     state.settings.prioritizeHighIncidence = !state.settings.prioritizeHighIncidence;
     persistState(true);
@@ -822,7 +838,7 @@ const App = {
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
           <div class="flex items-center justify-between">
-            <div class="font-extrabold text-sm">☁️ Firebase & 5 Subcoleções Independentes</div>
+            <div class="font-extrabold text-sm">☁️ Firebase & 6 Subcoleções Independentes</div>
             <span class="text-xs font-bold ${hasFb ? "text-emerald-600" : "text-amber-600"}">${hasFb ? "Configurado" : "Não configurado"}</span>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -837,7 +853,7 @@ const App = {
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-          <div class="font-extrabold text-sm">💾 Backup Completo (Todos os 5 Módulos)</div>
+          <div class="font-extrabold text-sm">💾 Backup Completo (Todos os 6 Módulos)</div>
           <div class="flex flex-wrap items-center gap-2">
             <button onclick="App.exportBackup()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">⬇️ Exportar Backup (.json)</button>
             <label class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-extrabold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -849,7 +865,7 @@ const App = {
 
         <div class="bg-rose-50 dark:bg-rose-950/30 rounded-2xl border border-rose-300 dark:border-rose-900 p-4 space-y-2">
           <div class="font-extrabold text-sm text-rose-700 dark:text-rose-300">⚠️ Zona de Perigo</div>
-          <p class="text-xs text-rose-700/80 dark:text-rose-300/80">Apaga todos os dados dos 5 módulos no IndexedDB e no Firestore.</p>
+          <p class="text-xs text-rose-700/80 dark:text-rose-300/80">Apaga todos os dados dos 6 módulos no IndexedDB e no Firestore.</p>
           <button onclick="App.openDangerModal()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold">🗑️ Zerar Plataforma</button>
         </div>
       </div>
