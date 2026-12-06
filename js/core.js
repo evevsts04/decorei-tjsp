@@ -1,0 +1,885 @@
+// =========================================================
+// js/core.js — Núcleo do Decorei TJSP (5 Módulos Independentes)
+// Firebase Auth + IndexedDB + Firestore Fragmentado + Router
+// =========================================================
+
+// 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
+  authDomain: "decoreitjsp.firebaseapp.com",
+  projectId: "decoreitjsp",
+  storageBucket: "decoreitjsp.firebasestorage.app",
+  messagingSenderId: "488268513679",
+  appId: "1:488268513679:web:d8f564b366b59329b88bfa"
+};
+
+const FIREBASE_CFG_LS_KEY = "decorei_tjsp_firebase_config";
+const LEGACY_DB_NAME = "DecoreiTJSP_DB";
+
+let auth = null;
+let db = null;
+let currentUser = null;
+
+function isValidFirebaseConfig(cfg) {
+  if (!cfg || typeof cfg !== "object") return false;
+  return ["apiKey", "authDomain", "projectId"].every((key) => {
+    const val = String(cfg[key] || "").trim();
+    return val.length > 5 && !val.includes("COLE_") && !val.includes("SEU_PROJETO");
+  });
+}
+
+function getActiveFirebaseConfig() {
+  if (isValidFirebaseConfig(DEFAULT_FIREBASE_CONFIG)) return DEFAULT_FIREBASE_CONFIG;
+  try {
+    const saved = JSON.parse(localStorage.getItem(FIREBASE_CFG_LS_KEY) || "null");
+    if (isValidFirebaseConfig(saved)) return saved;
+  } catch (e) {
+    localStorage.removeItem(FIREBASE_CFG_LS_KEY);
+  }
+  return null;
+}
+
+function initFirebase() {
+  const cfg = getActiveFirebaseConfig();
+  if (!cfg || typeof firebase === "undefined") return false;
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(cfg);
+    auth = firebase.auth();
+    db = firebase.firestore();
+    auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+    return true;
+  } catch (err) {
+    console.error("Erro ao inicializar Firebase:", err);
+    return false;
+  }
+}
+
+// =========================================================
+// 2. PALETA E DISCIPLINAS PADRÃO (LEI SECA + BÁSICOS)
+// =========================================================
+const COLOR_STYLES = {
+  blue:    { bg: "bg-blue-50 dark:bg-blue-950/30",       border: "border-blue-200 dark:border-blue-800/60",       badge: "bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200",       bar: "bg-blue-600" },
+  emerald: { bg: "bg-emerald-50 dark:bg-emerald-950/30", border: "border-emerald-200 dark:border-emerald-800/60", badge: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200", bar: "bg-emerald-600" },
+  indigo:  { bg: "bg-indigo-50 dark:bg-indigo-950/30",   border: "border-indigo-200 dark:border-indigo-800/60",   badge: "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200", bar: "bg-indigo-600" },
+  amber:   { bg: "bg-amber-50 dark:bg-amber-950/30",     border: "border-amber-200 dark:border-amber-800/60",     badge: "bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200",     bar: "bg-amber-500" },
+  rose:    { bg: "bg-rose-50 dark:bg-rose-950/30",       border: "border-rose-200 dark:border-rose-800/60",       badge: "bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200",         bar: "bg-rose-600" },
+  purple:  { bg: "bg-purple-50 dark:bg-purple-950/30",   border: "border-purple-200 dark:border-purple-800/60",   badge: "bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200", bar: "bg-purple-600" },
+  cyan:    { bg: "bg-cyan-50 dark:bg-cyan-950/30",       border: "border-cyan-200 dark:border-cyan-800/60",       badge: "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/60 dark:text-cyan-200",         bar: "bg-cyan-600" },
+  slate:   { bg: "bg-slate-100 dark:bg-slate-900/60",    border: "border-slate-300 dark:border-slate-700",        badge: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200",        bar: "bg-slate-600" }
+};
+
+const DEFAULT_LEI_DISCIPLINES = [
+  { id: "cf88",       name: "Constituição Federal de 1988",                        short: "CF/88",          color: "blue" },
+  { id: "cp",         name: "Código Penal (DL nº 2.848/40)",                       short: "Cód. Penal",     color: "rose" },
+  { id: "cpc",        name: "Código de Processo Civil (Lei nº 13.105/15)",         short: "CPC/15",         color: "indigo" },
+  { id: "cpp",        name: "Código de Processo Penal (DL nº 3.689/41)",           short: "CPP",            color: "purple" },
+  { id: "estatuto",   name: "Estatuto dos Servidores SP (Lei nº 10.261/68)",       short: "Estatuto SP",    color: "emerald" },
+  { id: "improbidade",name: "Lei de Improbidade Administrativa (Lei nº 8.429/92)", short: "LIA 8.429",      color: "amber" },
+  { id: "nscgj",      name: "Normas da Corregedoria — NSCGJ (Tomo I)",             short: "NSCGJ",          color: "cyan" },
+  { id: "ritjsp",     name: "Regimento Interno do TJSP (RITJSP)",                  short: "RITJSP",         color: "blue" },
+  { id: "lc1111",     name: "Plano de Cargos TJSP (LC Est. nº 1.111/2010)",        short: "LC 1.111/10",    color: "emerald" },
+  { id: "jec",        name: "Juizados Especiais Cíveis (Lei nº 9.099/95)",         short: "JEC 9.099",      color: "indigo" },
+  { id: "jecrim",     name: "Juizados Especiais Criminais (Lei nº 9.099/95)",      short: "JECRIM 9.099",   color: "purple" },
+  { id: "jefp",       name: "Juizados da Fazenda Pública (Lei nº 12.153/09)",      short: "JEFP 12.153",    color: "amber" },
+  { id: "lbi",        name: "Estatuto da Pessoa com Deficiência (Lei nº 13.146/15)",short: "LBI 13.146",    color: "rose" },
+  { id: "res850",     name: "Resolução TJSP nº 850/2021 (Teletrabalho)",           short: "Res. 850/21",    color: "cyan" },
+  { id: "res963",     name: "Resolução TJSP nº 963/2025 (Sistema eproc)",          short: "Res. 963/25",    color: "slate" }
+];
+
+const DEFAULT_BASIC_DISCIPLINES = [
+  { id: "portugues",   name: "Língua Portuguesa",    short: "Português",   color: "blue" },
+  { id: "matematica",  name: "Matemática",           short: "Matemática",  color: "emerald" },
+  { id: "informatica", name: "Informática",          short: "Informática", color: "indigo" },
+  { id: "rlm",         name: "Raciocínio Lógico",    short: "RLM",         color: "purple" },
+  { id: "atualidades", name: "Atualidades",          short: "Atualidades", color: "amber" }
+];
+
+// =========================================================
+// 3. ESTADO UNIFICADO COM 5 MÓDULOS ISOLADOS
+// =========================================================
+function createEmptyState() {
+  return {
+    version: 3,
+    // Módulo 1: Lei Seca
+    leiSeca: {
+      disciplines: JSON.parse(JSON.stringify(DEFAULT_LEI_DISCIPLINES)),
+      trails: [],
+      progress: { completedTrails: {}, srs: {}, errors: {} }
+    },
+    // Módulo 2: Conhecimentos Básicos (Teoria + Revisão Estratégica + Exercícios)
+    basicos: {
+      disciplines: JSON.parse(JSON.stringify(DEFAULT_BASIC_DISCIPLINES)),
+      trails: [],
+      progress: { completedTrails: {}, srs: {} }
+    },
+    // Módulo 3: Flashcards (Conhecimentos Básicos)
+    flashcards: {
+      cards: [],
+      srs: {}
+    },
+    // Módulo 4: Banco de Questões Independente (Edital TJSP)
+    banco: {
+      questions: [],
+      history: {},   // { qId: { correct: bool, attempts: n, lastAt: ts } }
+      favorites: {}  // { qId: true }
+    },
+    // Módulo 5: Simulados Exclusivos
+    simulados: {
+      exams: [],     // { id, title, durationMin, createdAt, questions: [...] }
+      history: []    // { id, examId, title, date, score, total, pct, byDiscipline }
+    },
+    // Estatísticas globais e ajustes
+    global: {
+      xp: 0,
+      streak: 0,
+      lastStudyDate: null
+    },
+    settings: {
+      theme: "light",
+      viewMode: "auto",
+      showMarks: true,
+      prioritizeHighIncidence: true,
+      simulatedDaysOffset: 0
+    },
+    updatedAt: Date.now()
+  };
+}
+
+let state = createEmptyState();
+
+// =========================================================
+// 4. INDEXEDDB (LocalDB) COM MIGRAÇÃO AUTOMÁTICA DO V2
+// =========================================================
+const LocalDB = {
+  dbName: "DecoreiTJSP_V3_DB",
+  storeName: "app_data",
+  db: null,
+
+  open() {
+    return new Promise((resolve, reject) => {
+      if (this.db) return resolve(this.db);
+      const req = indexedDB.open(this.dbName, 1);
+      req.onupgradeneeded = (e) => {
+        const idb = e.target.result;
+        if (!idb.objectStoreNames.contains(this.storeName)) {
+          idb.createObjectStore(this.storeName);
+        }
+      };
+      req.onsuccess = (e) => { this.db = e.target.result; resolve(this.db); };
+      req.onerror = (e) => reject(e.target.error);
+    });
+  },
+
+  async get(key) {
+    const idb = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = idb.transaction(this.storeName, "readonly");
+      const req = tx.objectStore(this.storeName).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  },
+
+  async set(key, value) {
+    const idb = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = idb.transaction(this.storeName, "readwrite");
+      tx.objectStore(this.storeName).put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  async clear() {
+    const idb = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = idb.transaction(this.storeName, "readwrite");
+      tx.objectStore(this.storeName).clear();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  // Tenta migrar trilhas da versão anterior (DecoreiTJSP_DB) automaticamente
+  tryReadLegacyV2() {
+    return new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(LEGACY_DB_NAME, 1);
+        req.onsuccess = (e) => {
+          const idb = e.target.result;
+          if (!idb.objectStoreNames.contains("app_data")) { idb.close(); return resolve(null); }
+          const tx = idb.transaction("app_data", "readonly");
+          const getReq = tx.objectStore("app_data").get("main_state");
+          getReq.onsuccess = () => { const res = getReq.result || null; idb.close(); resolve(res); };
+          getReq.onerror = () => { idb.close(); resolve(null); };
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  },
+
+  normalizeState(raw) {
+    const base = createEmptyState();
+    if (!raw || typeof raw !== "object") return base;
+    return {
+      ...base,
+      ...raw,
+      version: 3,
+      leiSeca: {
+        disciplines: raw.leiSeca?.disciplines?.length ? raw.leiSeca.disciplines : base.leiSeca.disciplines,
+        trails: Array.isArray(raw.leiSeca?.trails) ? raw.leiSeca.trails : [],
+        progress: { ...base.leiSeca.progress, ...(raw.leiSeca?.progress || {}) }
+      },
+      basicos: {
+        disciplines: raw.basicos?.disciplines?.length ? raw.basicos.disciplines : base.basicos.disciplines,
+        trails: Array.isArray(raw.basicos?.trails) ? raw.basicos.trails : [],
+        progress: { ...base.basicos.progress, ...(raw.basicos?.progress || {}) }
+      },
+      flashcards: {
+        cards: Array.isArray(raw.flashcards?.cards) ? raw.flashcards.cards : [],
+        srs: raw.flashcards?.srs || {}
+      },
+      banco: {
+        questions: Array.isArray(raw.banco?.questions) ? raw.banco.questions : [],
+        history: raw.banco?.history || {},
+        favorites: raw.banco?.favorites || {}
+      },
+      simulados: {
+        exams: Array.isArray(raw.simulados?.exams) ? raw.simulados.exams : [],
+        history: Array.isArray(raw.simulados?.history) ? raw.simulados.history : []
+      },
+      global: { ...base.global, ...(raw.global || {}) },
+      settings: { ...base.settings, ...(raw.settings || {}) }
+    };
+  },
+
+  async loadState() {
+    try {
+      const saved = await this.get("main_state_v3");
+      if (saved) return this.normalizeState(saved);
+
+      // Migração automática do V2 (se existir)
+      const legacy = await this.tryReadLegacyV2();
+      if (legacy && Array.isArray(legacy.trails)) {
+        const migrated = createEmptyState();
+        if (legacy.disciplines?.length) migrated.leiSeca.disciplines = legacy.disciplines;
+        migrated.leiSeca.trails = legacy.trails;
+        if (legacy.progress) {
+          migrated.leiSeca.progress.completedTrails = legacy.progress.completedTrails || {};
+          migrated.leiSeca.progress.srs = legacy.progress.srs || {};
+          migrated.leiSeca.progress.errors = legacy.progress.errors || {};
+          migrated.global.xp = legacy.progress.xp || 0;
+          migrated.global.streak = legacy.progress.streak || 0;
+          migrated.global.lastStudyDate = legacy.progress.lastStudyDate || null;
+        }
+        if (legacy.settings) migrated.settings = { ...migrated.settings, ...legacy.settings };
+        await this.set("main_state_v3", migrated);
+        return migrated;
+      }
+    } catch (err) {
+      console.error("Erro ao carregar IndexedDB:", err);
+    }
+    return createEmptyState();
+  }
+};
+
+let saveTimer = null;
+function persistState(syncCloud = true) {
+  state.updatedAt = Date.now();
+  LocalDB.set("main_state_v3", state).catch(console.error);
+  if (syncCloud && currentUser && db) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => CloudSync.pushAll(false), 1400);
+  }
+}
+
+// =========================================================
+// 5. FIRESTORE FRAGMENTADO EM 5 SUBCOLEÇÕES INDEPENDENTES
+// =========================================================
+const CloudSync = {
+  busy: false,
+
+  setBadge(text, ok = false) {
+    const desk = document.getElementById("deskSyncBadge");
+    const dot = document.getElementById("mobSyncDot");
+    if (desk) desk.textContent = text;
+    if (dot) dot.className = "w-2 h-2 rounded-full " + (ok ? "bg-emerald-500" : "bg-amber-400");
+  },
+
+  async syncCollection(colRef, items) {
+    const snap = await colRef.get();
+    const keepIds = new Set(items.map(i => i.id));
+    const ops = [];
+    snap.forEach(doc => { if (!keepIds.has(doc.id)) ops.push({ type: "delete", ref: doc.ref }); });
+    items.forEach(item => ops.push({ type: "set", ref: colRef.doc(item.id), data: item }));
+
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = db.batch();
+      ops.slice(i, i + 400).forEach(op => {
+        if (op.type === "delete") batch.delete(op.ref);
+        else batch.set(op.ref, op.data);
+      });
+      await batch.commit();
+    }
+  },
+
+  async pushAll(showToast = true) {
+    if (!currentUser || !db || this.busy) return;
+    this.busy = true;
+    this.setBadge("☁️ Sincronizando...", false);
+    try {
+      const userRef = db.collection("users").doc(currentUser.uid);
+
+      await userRef.collection("dados").doc("meta_v3").set({
+        leiDisciplines: state.leiSeca.disciplines,
+        basicDisciplines: state.basicos.disciplines,
+        settings: state.settings,
+        global: state.global,
+        updatedAt: state.updatedAt || Date.now()
+      });
+
+      await userRef.collection("dados").doc("progresso_v3").set({
+        leiProgress: state.leiSeca.progress,
+        basicosProgress: state.basicos.progress,
+        flashcardsSrs: state.flashcards.srs,
+        bancoHistory: state.banco.history,
+        bancoFavorites: state.banco.favorites,
+        simuladosHistory: state.simulados.history,
+        updatedAt: state.updatedAt || Date.now()
+      });
+
+      // 5 subcoleções independentes (evita limite de 1 MB por documento)
+      await this.syncCollection(userRef.collection("trilhas"), state.leiSeca.trails);
+      await this.syncCollection(userRef.collection("trilhas_basicas"), state.basicos.trails);
+      await this.syncCollection(userRef.collection("flashcards"), state.flashcards.cards);
+      await this.syncCollection(userRef.collection("banco_questoes"), state.banco.questions);
+      await this.syncCollection(userRef.collection("simulados"), state.simulados.exams);
+
+      this.setBadge("☁️ Sincronizado", true);
+      if (showToast) UI.toast("Sincronização completa na nuvem!", "success");
+    } catch (err) {
+      console.error("Erro pushAll:", err);
+      this.setBadge("⚠️ Erro na nuvem", false);
+      if (showToast) UI.toast("Erro ao sincronizar: " + (err.message || err), "error");
+    } finally {
+      this.busy = false;
+    }
+  },
+
+  async pullAll() {
+    if (!currentUser || !db) return;
+    this.setBadge("☁️ Baixando...", false);
+    try {
+      const userRef = db.collection("users").doc(currentUser.uid);
+      const [metaDoc, progDoc, leiSnap, basSnap, fcSnap, bqSnap, simSnap] = await Promise.all([
+        userRef.collection("dados").doc("meta_v3").get(),
+        userRef.collection("dados").doc("progresso_v3").get(),
+        userRef.collection("trilhas").get(),
+        userRef.collection("trilhas_basicas").get(),
+        userRef.collection("flashcards").get(),
+        userRef.collection("banco_questoes").get(),
+        userRef.collection("simulados").get()
+      ]);
+
+      const readSnap = (s) => { const arr = []; s.forEach(d => arr.push(d.data())); return arr; };
+      const leiTrails = readSnap(leiSnap);
+      const basTrails = readSnap(basSnap);
+      const fcCards   = readSnap(fcSnap);
+      const bqItems   = readSnap(bqSnap);
+      const simExams  = readSnap(simSnap);
+
+      if (!metaDoc.exists && !leiTrails.length && !basTrails.length && !bqItems.length) {
+        await this.pushAll(false);
+        return;
+      }
+
+      if (metaDoc.exists) {
+        const md = metaDoc.data();
+        if (md.leiDisciplines?.length) state.leiSeca.disciplines = md.leiDisciplines;
+        if (md.basicDisciplines?.length) state.basicos.disciplines = md.basicDisciplines;
+        if (md.settings) state.settings = { ...state.settings, ...md.settings };
+        if (md.global) state.global = { ...state.global, ...md.global };
+      }
+
+      if (progDoc.exists) {
+        const pd = progDoc.data();
+        if (pd.leiProgress) state.leiSeca.progress = { ...state.leiSeca.progress, ...pd.leiProgress };
+        if (pd.basicosProgress) state.basicos.progress = { ...state.basicos.progress, ...pd.basicosProgress };
+        if (pd.flashcardsSrs) state.flashcards.srs = pd.flashcardsSrs;
+        if (pd.bancoHistory) state.banco.history = pd.bancoHistory;
+        if (pd.bancoFavorites) state.banco.favorites = pd.bancoFavorites;
+        if (pd.simuladosHistory) state.simulados.history = pd.simuladosHistory;
+      }
+
+      if (leiTrails.length) state.leiSeca.trails = leiTrails.sort((a, b) => (a.order || 0) - (b.order || 0));
+      if (basTrails.length) state.basicos.trails = basTrails.sort((a, b) => (a.order || 0) - (b.order || 0));
+      if (fcCards.length)   state.flashcards.cards = fcCards;
+      if (bqItems.length)   state.banco.questions = bqItems;
+      if (simExams.length)  state.simulados.exams = simExams;
+
+      await LocalDB.set("main_state_v3", state);
+      this.setBadge("☁️ Sincronizado", true);
+      App.applySettingsUI();
+      App.render();
+    } catch (err) {
+      console.error("Erro pullAll:", err);
+      this.setBadge("⚠️ Erro ao baixar", false);
+    }
+  },
+
+  async syncNow() {
+    await this.pushAll(true);
+  },
+
+  async wipeCloud() {
+    if (!currentUser || !db) return;
+    const userRef = db.collection("users").doc(currentUser.uid);
+    const cols = ["trilhas", "trilhas_basicas", "flashcards", "banco_questoes", "simulados"];
+    for (const c of cols) {
+      const snap = await userRef.collection(c).get();
+      for (let i = 0; i < snap.docs.length; i += 400) {
+        const batch = db.batch();
+        snap.docs.slice(i, i + 400).forEach(d => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+    await userRef.collection("dados").doc("meta_v3").delete().catch(() => {});
+    await userRef.collection("dados").doc("progresso_v3").delete().catch(() => {});
+  }
+};
+
+// =========================================================
+// 6. UTILITÁRIOS COMPARTILHADOS (UI) & AUTENTICAÇÃO (AuthUI)
+// =========================================================
+const UI = {
+  esc(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  },
+
+  toast(msg, type = "info") {
+    const container = document.getElementById("toastContainer");
+    if (!container) return;
+    const colors = {
+      success: "bg-emerald-600 text-white",
+      error:   "bg-rose-600 text-white",
+      warn:    "bg-amber-500 text-slate-950",
+      info:    "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+    };
+    const el = document.createElement("div");
+    el.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl shadow-lg text-xs font-bold transition-all duration-200 ${colors[type] || colors.info}`;
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transform = "translateY(-6px)";
+      setTimeout(() => el.remove(), 220);
+    }, 3200);
+  },
+
+  openModal(title, bodyHtml) {
+    document.getElementById("appModalTitle").textContent = title;
+    document.getElementById("appModalBody").innerHTML = bodyHtml;
+    document.getElementById("appModal").classList.remove("hidden");
+  },
+
+  closeModal() {
+    document.getElementById("appModal")?.classList.add("hidden");
+  },
+
+  nowMs() {
+    return Date.now() + Number(state.settings?.simulatedDaysOffset || 0) * 86400000;
+  },
+
+  todayKey() {
+    const d = new Date(this.nowMs());
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  },
+
+  formatDateShort(ts) {
+    if (!ts) return "—";
+    return new Date(ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  },
+
+  touchStreak(xpGain = 0) {
+    const today = this.todayKey();
+    const g = state.global;
+    if (g.lastStudyDate !== today) {
+      const y = new Date(this.nowMs() - 86400000);
+      const yKey = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`;
+      g.streak = (g.lastStudyDate === yKey) ? (g.streak || 0) + 1 : 1;
+      g.lastStudyDate = today;
+    }
+    g.xp = (g.xp || 0) + xpGain;
+    App.updateTopStats();
+  },
+
+  copyText(text, successMsg = "Copiado!") {
+    navigator.clipboard?.writeText(text)
+      .then(() => this.toast(successMsg, "success"))
+      .catch(() => this.toast("Não foi possível copiar automaticamente.", "warn"));
+  },
+
+  downloadJson(obj, filename) {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.toast(`Arquivo ${filename} baixado!`, "success");
+  },
+
+  async extractDocxText(file) {
+    if (typeof mammoth === "undefined") throw new Error("Biblioteca mammoth.js não carregada.");
+    const buffer = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+    return result.value || "";
+  }
+};
+
+const AuthUI = {
+  mode: "login",
+
+  openModal() {
+    const modal = document.getElementById("authModal");
+    const loggedBox = document.getElementById("authLoggedInfo");
+    const formsBox = document.getElementById("authForms");
+    const warnBox = document.getElementById("authConfigWarning");
+    const emailEl = document.getElementById("authUserEmail");
+    const errEl = document.getElementById("authError");
+    if (errEl) { errEl.classList.add("hidden"); errEl.textContent = ""; }
+
+    if (currentUser) {
+      loggedBox.classList.remove("hidden");
+      formsBox.classList.add("hidden");
+      emailEl.textContent = currentUser.email || currentUser.displayName || currentUser.uid;
+    } else {
+      loggedBox.classList.add("hidden");
+      formsBox.classList.remove("hidden");
+      warnBox.classList.toggle("hidden", !!getActiveFirebaseConfig());
+    }
+    modal.classList.remove("hidden");
+  },
+
+  closeModal() {
+    document.getElementById("authModal")?.classList.add("hidden");
+  },
+
+  setMode(m) {
+    this.mode = m;
+    const bL = document.getElementById("authModeLogin");
+    const bS = document.getElementById("authModeSignup");
+    const btn = document.getElementById("authSubmitBtn");
+    bL.className = m === "login" ? "flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 shadow-sm" : "flex-1 py-1.5 rounded-lg";
+    bS.className = m === "signup" ? "flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 shadow-sm" : "flex-1 py-1.5 rounded-lg";
+    btn.textContent = m === "login" ? "Entrar com E-mail" : "Criar Conta";
+  },
+
+  showError(err) {
+    const errEl = document.getElementById("authError");
+    if (!errEl) return;
+    const map = {
+      "auth/invalid-credential": "E-mail ou senha incorretos.",
+      "auth/wrong-password": "Senha incorreta.",
+      "auth/user-not-found": "Usuário não encontrado.",
+      "auth/email-already-in-use": "Este e-mail já possui conta.",
+      "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
+      "auth/unauthorized-domain": "Domínio não autorizado no Firebase Console."
+    };
+    errEl.textContent = map[err?.code] || err?.message || "Erro na autenticação.";
+    errEl.classList.remove("hidden");
+  },
+
+  async submitEmail() {
+    if (!auth && !initFirebase()) return this.showError({ message: "Configure suas chaves do Firebase em js/core.js." });
+    const email = document.getElementById("authEmail").value.trim();
+    const pass = document.getElementById("authPassword").value;
+    if (!email || pass.length < 6) return this.showError({ message: "Informe e-mail válido e senha (mín. 6 caracteres)." });
+    try {
+      if (this.mode === "login") await auth.signInWithEmailAndPassword(email, pass);
+      else await auth.createUserWithEmailAndPassword(email, pass);
+      UI.toast("Conectado com sucesso!", "success");
+      this.closeModal();
+    } catch (err) { this.showError(err); }
+  },
+
+  async loginGoogle() {
+    if (!auth && !initFirebase()) return this.showError({ message: "Configure suas chaves do Firebase em js/core.js." });
+    try {
+      await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+      UI.toast("Conectado com Google!", "success");
+      this.closeModal();
+    } catch (err) { this.showError(err); }
+  },
+
+  useLocal() {
+    this.closeModal();
+    CloudSync.setBadge("☁️ Modo Local", false);
+  },
+
+  async logout() {
+    if (auth) await auth.signOut().catch(() => {});
+    currentUser = null;
+    CloudSync.setBadge("☁️ Modo Local", false);
+    this.closeModal();
+    UI.toast("Sessão encerrada.", "info");
+  }
+};
+
+// =========================================================
+// 7. ROUTER PRINCIPAL & ABA AJUSTES (App)
+// =========================================================
+const App = {
+  tab: "lei-seca",
+
+  async init() {
+    state = await LocalDB.loadState();
+    this.applySettingsUI();
+
+    if (initFirebase() && auth) {
+      auth.onAuthStateChanged(async (user) => {
+        currentUser = user || null;
+        if (currentUser) {
+          CloudSync.setBadge("☁️ Conectado", true);
+          await CloudSync.pullAll();
+        } else {
+          CloudSync.setBadge("☁️ Modo Local", false);
+        }
+        this.render();
+      });
+    } else {
+      CloudSync.setBadge("☁️ Modo Local", false);
+    }
+
+    this.render();
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+  },
+
+  goTab(tab) {
+    if (window.LeiSecaModule?.stopTimers) LeiSecaModule.stopTimers();
+    if (window.SimuladosModule?.stopTimer) SimuladosModule.stopTimer();
+    this.tab = tab;
+    this.render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  },
+
+  applySettingsUI() {
+    const isDark = state.settings?.theme === "dark";
+    document.documentElement.classList.toggle("dark", isDark);
+    const deskTheme = document.getElementById("deskThemeBtn");
+    const mobTheme = document.getElementById("mobThemeBtn");
+    if (deskTheme) deskTheme.textContent = isDark ? "☀️ Modo Claro" : "🌙 Modo Escuro";
+    if (mobTheme) mobTheme.textContent = isDark ? "☀️" : "🌙";
+
+    const vm = state.settings?.viewMode || "auto";
+    const shell = document.getElementById("appShell");
+    if (shell) {
+      shell.classList.remove("view-auto", "view-pc", "view-mobile");
+      shell.classList.add(`view-${vm}`);
+    }
+    ["auto", "pc", "mobile"].forEach((m) => {
+      const btn = document.getElementById("deskView" + m.charAt(0).toUpperCase() + m.slice(1));
+      if (!btn) return;
+      btn.className = vm === m
+        ? "flex-1 py-1 rounded-lg bg-white dark:bg-slate-700 text-brand-600 dark:text-brand-300 shadow-sm transition"
+        : "flex-1 py-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition";
+    });
+    const mobToggle = document.getElementById("mobViewToggle");
+    if (mobToggle) mobToggle.textContent = vm === "mobile" ? "📱" : vm === "pc" ? "💻" : "🖥️";
+  },
+
+  toggleTheme() {
+    state.settings.theme = state.settings.theme === "dark" ? "light" : "dark";
+    this.applySettingsUI();
+    persistState(false);
+  },
+
+  setViewMode(mode) {
+    state.settings.viewMode = mode;
+    this.applySettingsUI();
+    persistState(false);
+  },
+
+  cycleViewMode() {
+    const order = ["auto", "mobile", "pc"];
+    this.setViewMode(order[(order.indexOf(state.settings.viewMode || "auto") + 1) % order.length]);
+  },
+
+  updateTopStats() {
+    const streak = state.global?.streak || 0;
+    const xp = state.global?.xp || 0;
+    ["deskStreak", "mobStreak"].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = streak; });
+    ["deskXp", "mobXp"].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = xp; });
+
+    const leiDue = window.LeiSecaModule?.getDueCount ? LeiSecaModule.getDueCount() : 0;
+    const fcDue  = window.FlashcardsModule?.getDueCount ? FlashcardsModule.getDueCount() : 0;
+
+    [["badgeLeiRevDesk", leiDue], ["badgeLeiRevMob", leiDue], ["badgeFcDesk", fcDue], ["badgeFcMob", fcDue]].forEach(([id, val]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = val;
+      el.classList.toggle("hidden", val <= 0);
+    });
+  },
+
+  updateNavActive() {
+    document.querySelectorAll(".nav-btn").forEach(btn => {
+      const active = btn.dataset.tab === this.tab;
+      btn.className = "nav-btn w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition " + (
+        active ? "bg-brand-600 text-white shadow-sm" : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+      );
+    });
+    document.querySelectorAll(".nav-btn-mob").forEach(btn => {
+      const active = btn.dataset.tab === this.tab;
+      btn.className = "nav-btn-mob relative flex flex-col items-center py-1 px-1.5 rounded-xl text-[10px] font-bold " + (
+        active ? "text-brand-600 dark:text-brand-400" : "text-slate-500 dark:text-slate-400"
+      );
+    });
+  },
+
+  render() {
+    this.updateTopStats();
+    this.updateNavActive();
+    const container = document.getElementById("mainContent");
+    if (!container) return;
+
+    if (this.tab === "lei-seca" && window.LeiSecaModule) return LeiSecaModule.render(container);
+    if (this.tab === "basicos" && window.BasicosModule) return BasicosModule.render(container);
+    if (this.tab === "flashcards" && window.FlashcardsModule) return FlashcardsModule.render(container);
+    if (this.tab === "banco" && window.BancoModule) return BancoModule.render(container);
+    if (this.tab === "simulados" && window.SimuladosModule) return SimuladosModule.render(container);
+    if (this.tab === "ajustes") return this.renderAjustes(container);
+
+    container.innerHTML = `<div class="p-8 text-center text-sm text-slate-500">Módulo <b>${UI.esc(this.tab)}</b> ainda não carregado. Verifique os arquivos na pasta <code>js/</code>.</div>`;
+  },
+
+  // ---------------------------------------------------------
+  // ABA AJUSTES, BACKUP & ZONA DE PERIGO
+  // ---------------------------------------------------------
+  toggleHighIncidence() {
+    state.settings.prioritizeHighIncidence = !state.settings.prioritizeHighIncidence;
+    persistState(true);
+    this.render();
+  },
+
+  saveFirebaseConfigFromUI() {
+    const raw = document.getElementById("fbConfigTextarea")?.value.trim();
+    if (!raw) return UI.toast("Cole o JSON de configuração do Firebase.", "warn");
+    try {
+      const parsed = JSON.parse(raw);
+      if (!isValidFirebaseConfig(parsed)) throw new Error("Campos obrigatórios ausentes.");
+      localStorage.setItem(FIREBASE_CFG_LS_KEY, JSON.stringify(parsed));
+      UI.toast("Configuração salva! Recarregando...", "success");
+      setTimeout(() => location.reload(), 800);
+    } catch (err) { UI.toast("JSON inválido: " + (err.message || err), "error"); }
+  },
+
+  exportBackup() {
+    UI.downloadJson(state, `decorei_tjsp_backup_${UI.todayKey()}.json`);
+  },
+
+  importBackup(evt) {
+    const file = evt.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        state = LocalDB.normalizeState(parsed);
+        await LocalDB.set("main_state_v3", state);
+        if (currentUser && db) await CloudSync.pushAll(false);
+        this.applySettingsUI();
+        this.render();
+        UI.toast("Backup restaurado com sucesso!", "success");
+      } catch (err) { UI.toast("Erro no backup: " + (err.message || err), "error"); }
+    };
+    reader.readAsText(file, "UTF-8");
+  },
+
+  renderAjustes(container) {
+    const hasFb = !!getActiveFirebaseConfig();
+    container.innerHTML = `
+      <div class="space-y-4 max-w-2xl">
+        <h2 class="font-black text-xl sm:text-2xl">⚙️ Ajustes & Sincronização</h2>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+          <div>
+            <div class="font-extrabold text-sm">🔥 Priorizar 482 Artigos de Alta Incidência (Lei Seca)</div>
+            <div class="text-xs text-slate-500">Ciclos SRS mais curtos (1d/2d/4d, teto 14d) para os artigos mais cobrados pela VUNESP.</div>
+          </div>
+          <button onclick="App.toggleHighIncidence()" class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${state.settings.prioritizeHighIncidence ? "bg-emerald-600 text-white" : "bg-slate-200 dark:bg-slate-800"}">
+            ${state.settings.prioritizeHighIncidence ? "ATIVADO" : "DESATIVADO"}
+          </button>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="font-extrabold text-sm">☁️ Firebase & 5 Subcoleções Independentes</div>
+            <span class="text-xs font-bold ${hasFb ? "text-emerald-600" : "text-amber-600"}">${hasFb ? "Configurado" : "Não configurado"}</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="AuthUI.openModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold">🔐 Gerenciar Conta</button>
+            ${currentUser ? `<button onclick="CloudSync.syncNow()" class="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">🔄 Sincronizar Agora</button>` : ""}
+          </div>
+          <details class="pt-1">
+            <summary class="text-xs font-bold cursor-pointer text-slate-500">Colar firebaseConfig em JSON (opcional)</summary>
+            <textarea id="fbConfigTextarea" rows="4" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}' class="mt-2 w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+            <button onclick="App.saveFirebaseConfigFromUI()" class="mt-2 px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold">Salvar Configuração</button>
+          </details>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <div class="font-extrabold text-sm">💾 Backup Completo (Todos os 5 Módulos)</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="App.exportBackup()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">⬇️ Exportar Backup (.json)</button>
+            <label class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-extrabold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
+              ⬆️ Importar Backup (.json)
+              <input type="file" accept=".json,application/json" onchange="App.importBackup(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <div class="bg-rose-50 dark:bg-rose-950/30 rounded-2xl border border-rose-300 dark:border-rose-900 p-4 space-y-2">
+          <div class="font-extrabold text-sm text-rose-700 dark:text-rose-300">⚠️ Zona de Perigo</div>
+          <p class="text-xs text-rose-700/80 dark:text-rose-300/80">Apaga todos os dados dos 5 módulos no IndexedDB e no Firestore.</p>
+          <button onclick="App.openDangerModal()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold">🗑️ Zerar Plataforma</button>
+        </div>
+      </div>
+    `;
+  },
+
+  openDangerModal() {
+    document.getElementById("dangerConfirmInput").value = "";
+    document.getElementById("dangerModal").classList.remove("hidden");
+  },
+
+  closeDangerModal() {
+    document.getElementById("dangerModal")?.classList.add("hidden");
+  },
+
+  async confirmWipeAll() {
+    const val = document.getElementById("dangerConfirmInput").value.trim().toUpperCase();
+    if (val !== "ZERAR") return UI.toast("Digite ZERAR exatamente para confirmar.", "warn");
+    try {
+      if (currentUser && db) await CloudSync.wipeCloud();
+      await LocalDB.clear();
+      state = createEmptyState();
+      await LocalDB.set("main_state_v3", state);
+      this.closeDangerModal();
+      UI.toast("Plataforma zerada com sucesso!", "success");
+      this.render();
+    } catch (err) {
+      UI.toast("Erro ao zerar: " + (err.message || err), "error");
+    }
+  }
+};
+
+document.addEventListener("DOMContentLoaded", () => App.init());

@@ -1,0 +1,911 @@
+// =========================================================
+// js/lei-seca.js — Módulo 1: Trilhas da Lei Seca (TJSP)
+// 100% Independente • Conectado ao state.leiSeca
+// =========================================================
+
+window.LeiSecaModule = (() => {
+  const MAX_Q_PER_TRAIL = 10;
+
+  // 1. Base dos 482 Artigos de Alta Incidência VUNESP
+  const HIGH_INCIDENCE_ARTICLES = {
+    cf88: ["1","3","5","6","7","12","37","38","41","92","93","95"],
+    cp: ["297","298","299","304","305","307","311-A","312","313","313-A","313-B","314","316","317","319","319-A","320","321","325","327","328","329","330","331","332","333","337","339","340","341","342","343","344","347","357"],
+    cpc: ["144","145","146","148","149","152","153","154","155","189","203","212","213","218","219","220","224","228","229","231","244","246","247","252","254","256","257","262","272","274","294","300","303","304","308","311","319","321","330","332","334","335","337","344","345","357","485","487","496","515","523","525","528","535","994","1003","1007","1009","1012","1015","1021","1022","1023","1026"],
+    cpp: ["252","254","255","258","261","265","274","351","358","359","360","361","362","366","367","368","370","394","395","396","397","400","400-A","401","403","406","413","414","415","416","422","433","447","463","468","492","531","532","574","576","579","580","581","586","588","589","593","600","609","615","619","621","622","626","639","640","647","647-A","648","654","664"],
+    lc1111: ["2","4","7","8","11","12","13","14","16","17","18","21","22","23","26","29","30","32","37-A","37-B","40","51"],
+    improbidade: ["1","2","3","8","8-A","9","10","11","12","13","16","17","17-B","20","21","23"],
+    jec: ["3","4","7","8","9","10","12-A","14","16","18","19"],
+    jecrim: ["60","61","62","63","66","69","74","76","77","81","82","83","88","89"],
+    estatuto: ["239","240","241","242","243","243-A","244","245","247","248","250","251","253","254","256","257","259","260","261","264","265","266","267","267-B","267-D","267-E","267-F","267-I","267-N","268","269","270","273","277","278","283","292","293","295","307","308","310","312","313","314","315","316","323"],
+    jefp: ["1","2","3","4","5","7","8","9","10","11","13","15","17","18"],
+    lbi: ["1","2","2-A","3","4","5","6","7","9","10","11","12","13","34","36","37","38"],
+    nscgj: ["5","6","7","8","9","13","15","16","17","18","27","27-A","29","63","64","66","67","69","72","74","80","81","82","84","85","87","89","91","92","93","95","96","97","98","99","104","104-A","105","108","111","115","118","122","132","133","135","138","141","157","158","160","161","164","165","166","167","168","171","172","175","176","177","179","181","188","189","1189","1191","1192","1193","1220","1221","1224","1225","1226","1226-A","1239","1250","1251","1252","1253","1254"],
+    ritjsp: ["2","4","8","11","15","17","20","24","29","29-A","30","31","33","33-A","34","36","41","43","46","58","63","71","105","108","116","123","127","146","153","155","172","173","190","253","271","277"],
+    res850: ["1","3","4","5","7","8","9","10","11","12","13","14","15","18","19","24","25","28","29","32","33","40"],
+    res963: ["1","2","4","5","8","9","10","11","14","15","16","18","19","20","21","24","25","26","28","31","32","33","34","35","37","38","40","41"]
+  };
+
+  // 2. Modelo JSON Padrão VUNESP (Lacuna + Alternativas A–E)
+  const JSON_TEMPLATE = {
+    modelo: "Lei Seca TJSP — Padrão VUNESP (até 10 questões por trilha)",
+    questoes: [
+      {
+        disciplineId: "cp",
+        artigoRef: "Art. 312",
+        tipo: "cloze",
+        enunciado: "Art. 312, § 3º — No caso do peculato culposo, a reparação do dano, se precede à [ 1. ______ ], extingue a punibilidade; se lhe é posterior, reduz de [ 2. ______ ] a pena imposta.",
+        opcoes: [
+          "1. sentença irrecorrível | 2. metade",
+          "1. denúncia | 2. um terço",
+          "1. sentença condenatória recorrível | 2. dois terços",
+          "1. trânsito em julgado | 2. um sexto",
+          "1. recebimento da denúncia | 2. metade"
+        ],
+        respostaCorreta: "A",
+        gabaritoLacunas: ["1. sentença irrecorrível", "2. metade"],
+        correcao: "Gabarito: A (1. sentença irrecorrível | 2. metade).",
+        justificativa: "Literalidade do art. 312, § 3º, do Código Penal. Só se aplica ao peculato culposo."
+      },
+      {
+        disciplineId: "estatuto",
+        artigoRef: "Art. 254",
+        tipo: "multiple_choice",
+        enunciado: "(Padrão VUNESP — Escrevente TJSP) Nos termos da Lei Estadual nº 10.261/1968, a pena de suspensão:",
+        opcoes: [
+          "não excederá de 60 dias e não admite conversão em multa.",
+          "não excederá de 90 dias, podendo ser convertida em multa na base de 50% por dia de vencimento ou remuneração, ficando o funcionário obrigado a permanecer em serviço.",
+          "não excederá de 90 dias, podendo ser convertida em multa na base de 30% por dia de vencimento.",
+          "preserva todas as vantagens e direitos decorrentes do exercício do cargo.",
+          "é aplicada apenas em casos de inassiduidade."
+        ],
+        respostaCorreta: "B",
+        correcao: "Gabarito: B (Art. 254, caput e § 2º, da Lei nº 10.261/1968).",
+        justificativa: "A suspensão tem teto de 90 dias, retira vantagens (§ 1º) e pode ser convertida em multa de 50% por dia com o servidor permanecendo em serviço (§ 2º)."
+      }
+    ]
+  };
+
+  // Estado interno de navegação do módulo
+  let subTab = "trilhas"; // trilhas | revisoes | importar | erros
+  let selectedDisc = null;
+  let importMode = "lei"; // lei | json
+  let pendingPreview = null;
+  let player = null;
+  let timerId = null;
+  let secondsLeft = 0;
+
+  const ls = () => state.leiSeca;
+  const getDisc = (id) => ls().disciplines.find(d => d.id === id) || { id, name: id || "Lei", short: id || "Lei", color: "slate" };
+
+  function normalizeArtNum(ref) {
+    if (!ref) return "";
+    const m = String(ref).match(/(\d+(?:\.\d+)?(?:-[A-Za-z])?)/);
+    return m ? m[1].replace(/\./g, "").toUpperCase() : "";
+  }
+
+  function isHot(discId, artRef) {
+    const list = HIGH_INCIDENCE_ARTICLES[discId];
+    if (!list) return false;
+    const num = normalizeArtNum(artRef);
+    return num ? list.includes(num) : false;
+  }
+
+  // 3. Marcação Cirúrgica VUNESP (4 Cores)
+  function applyMarks(line) {
+    let html = UI.esc(line);
+    html = html.replace(
+      /\b(\d+(?:[\.,]\d+)?\s*(?:%|por\s+cento|dias?\s+úteis|dias?\s+corridos|dias?|horas?|meses?|mês|anos?|minutos?|salários?[-\s]mínimos?|vezes|folhas?|testemunhas?|jurados?)|\d+\/\d+|um\s+terço|dois\s+terços|três\s+quintos|sexta\s+parte|terça\s+parte|metade|maioria\s+absoluta|maioria\s+simples|unanimidade)\b/gi,
+      '<span class="v-prazo">$1</span>'
+    );
+    html = html.replace(
+      /\b(salvo|exceto|ressalvad[oa]s?|vedad[oa]s?|proibid[oa]s?|nunca|jamais|somente|apenas|exclusivamente|obrigatoriamente|facultativ[oa]|independentemente|sem\s+prejuízo|sob\s+pena\s+de|em\s+nenhuma\s+hipótese)\b/gi,
+      '<span class="v-exc">$1</span>'
+    );
+    html = html.replace(
+      /\b(Supremo\s+Tribunal\s+Federal|Superior\s+Tribunal\s+de\s+Justiça|Tribunal\s+de\s+Justiça|Órgão\s+Especial|Conselho\s+Superior\s+da\s+Magistratura|Corregedor(?:ia)?\s+Geral\s+da\s+Justiça|Juiz\s+Corregedor\s+Permanente|Ministério\s+Público|Defensoria\s+Pública|Oficial\s+de\s+Justiça|Escrivão(?:\s+Judicial)?|Chefe\s+de\s+Secretaria|Chefe\s+de\s+Gabinete|Procurador\s+do\s+Estado|Comitê\s+de\s+Recursos\s+Humanos)\b/gi,
+      '<span class="v-comp">$1</span>'
+    );
+    html = html.replace(
+      /\b(reclusão|detenção|dolo(?:sa|so|samente)?|culp(?:a|oso|osa|osamente)|impedimento|suspeição|prescrição|decadência|trânsito\s+em\s+julgado|segredo\s+de\s+justiça|revelia|efeito\s+suspensivo|extingue\s+a\s+punibilidade|inafiançável|imprescritível|vitaliciedade|inamovibilidade|estabilidade|reintegração|disponibilidade|demissão\s+a\s+bem\s+do\s+serviço\s+público)\b/gi,
+      '<span class="v-conc">$1</span>'
+    );
+    return html;
+  }
+
+  function renderArticleHtml(rawText) {
+    const lines = String(rawText || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    return lines.map((line, idx) => {
+      let cls = "law-caput";
+      if (idx > 0) {
+        if (/^(?:§|Parágrafo\s+único)/i.test(line)) cls = "law-par";
+        else if (/^(?:[IVXLCDM]+\s*[-–—.]|\d+\s*[-–—])/i.test(line)) cls = "law-inciso";
+        else if (/^[a-z]\)\s*/i.test(line)) cls = "law-alinea";
+        else if (/^Pena\s*[-–—:]/i.test(line)) cls = "law-pena";
+      }
+      return `<div class="${cls}">${applyMarks(line)}</div>`;
+    }).join("");
+  }
+
+  // 4. Parser de Lei Seca (.docx / texto)
+  function parseLawText(rawText, disciplineId, splitMaxSix = true) {
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n").map(l => l.trim()).filter(Boolean);
+    const hierarchy = { livro: "", titulo: "", capitulo: "", secao: "", subsecao: "" };
+    const groups = [];
+    let currentGroup = null;
+    let currentArt = null;
+
+    const headingRe = /^(LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O)\b(.*)$/i;
+    const artRe = /^Art\.?\s*(\d+(?:\.\d+)?(?:º|°)?(?:\s*-\s*[A-Za-z])?)\b/i;
+    const buildPath = () => [hierarchy.livro, hierarchy.titulo, hierarchy.capitulo, hierarchy.secao, hierarchy.subsecao].filter(Boolean).join(" > ");
+    const buildTitle = () => hierarchy.subsecao || hierarchy.secao || hierarchy.capitulo || hierarchy.titulo || hierarchy.livro || "Disposições Gerais";
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const hMatch = line.match(headingRe);
+      if (hMatch) {
+        currentArt = null;
+        const kind = hMatch[1].toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        let label = line;
+        const next = lines[i + 1];
+        if (next && next.length <= 140 && !headingRe.test(next) && !artRe.test(next) && !/^(?:§|Parágrafo|[IVXLCDM]+\s*[-–]|[a-z]\)|Pena)/i.test(next)) {
+          label = `${line} — ${next}`;
+          i++;
+        }
+        if (kind === "LIVRO") { hierarchy.livro = label; hierarchy.titulo = hierarchy.capitulo = hierarchy.secao = hierarchy.subsecao = ""; }
+        else if (kind === "TITULO") { hierarchy.titulo = label; hierarchy.capitulo = hierarchy.secao = hierarchy.subsecao = ""; }
+        else if (kind === "CAPITULO") { hierarchy.capitulo = label; hierarchy.secao = hierarchy.subsecao = ""; }
+        else if (kind === "SECAO") { hierarchy.secao = label; hierarchy.subsecao = ""; }
+        else if (kind === "SUBSECAO") { hierarchy.subsecao = label; }
+
+        currentGroup = { title: buildTitle(), hierarchy: buildPath(), articles: [] };
+        groups.push(currentGroup);
+        continue;
+      }
+
+      const aMatch = line.match(artRe);
+      if (aMatch) {
+        if (!currentGroup) {
+          currentGroup = { title: buildTitle(), hierarchy: buildPath() || "Disposições Gerais", articles: [] };
+          groups.push(currentGroup);
+        }
+        const cleanNum = aMatch[1].replace(/\s+/g, "").replace(/°/g, "º");
+        currentArt = { num: `Art. ${cleanNum}`, rawText: line, vunespNote: "" };
+        currentGroup.articles.push(currentArt);
+        continue;
+      }
+
+      if (currentArt) currentArt.rawText += "\n" + line;
+    }
+
+    const nonEmpty = groups.filter(g => g.articles.length > 0);
+    let order = ls().trails.filter(t => t.disciplineId === disciplineId).length + 1;
+    const trails = [];
+
+    nonEmpty.forEach((g) => {
+      const chunkSize = splitMaxSix ? 6 : g.articles.length;
+      const totalParts = Math.ceil(g.articles.length / chunkSize);
+      for (let p = 0; p < totalParts; p++) {
+        const slice = g.articles.slice(p * chunkSize, (p + 1) * chunkSize);
+        trails.push({
+          id: `tr_${disciplineId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          disciplineId,
+          order: order++,
+          title: `${g.title}${totalParts > 1 ? ` (Parte ${p + 1}/${totalParts})` : ""}`,
+          hierarchy: g.hierarchy,
+          readingMin: slice.length <= 4 ? 5 : 10,
+          articles: slice,
+          questions: []
+        });
+      }
+    });
+
+    const totalDetected = (rawText.match(/(?:^|\n)\s*Art\.?\s*\d+/gi) || []).length;
+    const mappedArticles = trails.reduce((s, t) => s + t.articles.length, 0);
+    const highIncidenceCount = trails.reduce((s, t) => s + t.articles.filter(a => isHot(disciplineId, a.num)).length, 0);
+    return { trails, totalDetected, mappedArticles, highIncidenceCount, disciplineId };
+  }
+
+  // 5. Importador JSON (por trilha ou em lote — máx. 10 por trilha)
+  function normalizeQuestion(raw, fallbackTrail) {
+    const enunciado = String(raw.enunciado || raw.question || raw.texto || "").trim();
+    const opcoes = (raw.opcoes || raw.options || raw.alternativas || []).map(o => String(o).trim()).filter(Boolean);
+    if (!enunciado) throw new Error("Questão sem 'enunciado'.");
+    if (opcoes.length < 2 || opcoes.length > 5) throw new Error("Cada questão deve ter entre 2 e 5 opções.");
+
+    let ans = raw.respostaCorreta ?? raw.answer ?? raw.gabarito ?? 0;
+    if (typeof ans === "string") {
+      const letter = ans.trim().toUpperCase().replace(/[^A-E0-9]/g, "");
+      ans = /^[A-E]$/.test(letter) ? letter.charCodeAt(0) - 65 : Number(letter);
+    }
+    if (!Number.isInteger(ans) || ans < 0 || ans >= opcoes.length) throw new Error("'respostaCorreta' inválida (use A–E ou 0–4).");
+
+    const rawTipo = String(raw.tipo || raw.type || "").toLowerCase();
+    const tipo = (rawTipo.includes("cloze") || rawTipo.includes("lacuna") || /\[\s*\d*\s*\.?\s*_+\s*\]/.test(enunciado)) ? "cloze" : "multiple_choice";
+    const letterLabel = String.fromCharCode(65 + ans);
+
+    return {
+      id: raw.id || `lq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      trailId: fallbackTrail?.id || raw.trailId || "",
+      disciplineId: String(raw.disciplineId || fallbackTrail?.disciplineId || "").trim(),
+      artigoRef: String(raw.artigoRef || raw.artigo || fallbackTrail?.articles?.[0]?.num || "").trim(),
+      tipo,
+      enunciado,
+      opcoes,
+      respostaCorreta: ans,
+      gabaritoLacunas: Array.isArray(raw.gabaritoLacunas) ? raw.gabaritoLacunas.map(String) : [],
+      correcao: String(raw.correcao || `Gabarito: ${letterLabel} (${opcoes[ans]})`).trim(),
+      justificativa: String(raw.justificativa || raw.explicacao || "").trim()
+    };
+  }
+
+  function importJsonBatch(rawText, defaultDisc = "", targetTrailId = "", mode = "append") {
+    const parsed = JSON.parse(rawText);
+    const list = Array.isArray(parsed) ? parsed : (parsed.questoes || parsed.questions || []);
+    if (!list.length) throw new Error("Nenhuma questão encontrada no JSON.");
+
+    let totalAdded = 0, totalSkippedLimit = 0, totalUnmatched = 0;
+    const touched = new Set();
+
+    const applyToTrail = (trail, items) => {
+      const base = mode === "replace" ? [] : [...(trail.questions || [])];
+      const keys = new Set(base.map(q => q.enunciado.toLowerCase().trim()));
+      for (const raw of items) {
+        if (base.length >= MAX_Q_PER_TRAIL) { totalSkippedLimit++; continue; }
+        const q = normalizeQuestion(raw, trail);
+        const k = q.enunciado.toLowerCase().trim();
+        if (keys.has(k)) continue;
+        keys.add(k);
+        base.push(q);
+        totalAdded++;
+      }
+      trail.questions = base;
+      touched.add(trail.id);
+    };
+
+    if (targetTrailId) {
+      const t = ls().trails.find(x => x.id === targetTrailId);
+      if (!t) throw new Error("Trilha não encontrada.");
+      applyToTrail(t, list);
+    } else {
+      const grouped = new Map();
+      for (const raw of list) {
+        let trail = raw.trailId ? ls().trails.find(t => t.id === raw.trailId) : null;
+        const disc = raw.disciplineId || defaultDisc;
+        const artNum = normalizeArtNum(raw.artigoRef || raw.artigo || raw.enunciado);
+        if (!trail && disc && artNum) trail = ls().trails.find(t => t.disciplineId === disc && (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
+        if (!trail && artNum) trail = ls().trails.find(t => (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
+        if (!trail && disc) trail = ls().trails.find(t => t.disciplineId === disc);
+        if (!trail) { totalUnmatched++; continue; }
+        if (!grouped.has(trail.id)) grouped.set(trail.id, { trail, items: [] });
+        grouped.get(trail.id).items.push(raw);
+      }
+      grouped.forEach(({ trail, items }) => applyToTrail(trail, items));
+    }
+
+    persistState(true);
+    return { totalAdded, totalSkippedLimit, totalUnmatched, trailsCount: touched.size };
+  }
+
+  // 6. Motor SRS Ponderado pelos 482 Artigos
+  function getAllQuestions() {
+    const out = [];
+    ls().trails.forEach(t => (t.questions || []).forEach(q => out.push({ ...q, trailId: q.trailId || t.id, disciplineId: q.disciplineId || t.disciplineId })));
+    return out;
+  }
+
+  function getDueQuestions(onlyHot = false) {
+    const now = UI.nowMs();
+    return getAllQuestions()
+      .filter(q => {
+        const rec = ls().progress.srs[q.id];
+        if (!rec || rec.nextReview > now) return false;
+        if (onlyHot && !isHot(q.disciplineId, q.artigoRef)) return false;
+        return true;
+      })
+      .sort((a, b) => (isHot(b.disciplineId, b.artigoRef) ? 1 : 0) - (isHot(a.disciplineId, a.artigoRef) ? 1 : 0));
+  }
+
+  function getErrorQuestions() {
+    return getAllQuestions().filter(q => !!ls().progress.errors[q.id]);
+  }
+
+  function registerAnswer(q, isCorrect) {
+    const now = UI.nowMs();
+    const hot = !!state.settings.prioritizeHighIncidence && isHot(q.disciplineId, q.artigoRef);
+    const prev = ls().progress.srs[q.id] || { reps: 0, intervalDays: 0 };
+
+    if (isCorrect) {
+      const reps = (prev.reps || 0) + 1;
+      const days = hot
+        ? (reps === 1 ? 1 : reps === 2 ? 2 : reps === 3 ? 4 : Math.min(14, Math.round((prev.intervalDays || 4) * 1.6)))
+        : (reps === 1 ? 1 : reps === 2 ? 3 : reps === 3 ? 7 : Math.min(60, Math.round((prev.intervalDays || 7) * 2.0)));
+      ls().progress.srs[q.id] = { reps, intervalDays: days, highIncidence: hot, lastReviewed: now, nextReview: now + days * 86400000 };
+      delete ls().progress.errors[q.id];
+      UI.touchStreak(10);
+    } else {
+      ls().progress.srs[q.id] = { reps: 0, intervalDays: 0, highIncidence: hot, lastReviewed: now, nextReview: now };
+      ls().progress.errors[q.id] = { count: (ls().progress.errors[q.id]?.count || 0) + 1, lastError: now };
+      UI.touchStreak(2);
+    }
+    persistState(true);
+  }
+
+  // 7. Player (Leitura + Quiz com Artigo Completo)
+  function stopTimers() {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+  }
+
+  function findFullArticle(q) {
+    const artNum = normalizeArtNum(q.artigoRef);
+    const trail = ls().trails.find(t => t.id === q.trailId);
+    if (trail && (trail.articles || []).length) {
+      if (artNum) {
+        const exact = trail.articles.find(a => normalizeArtNum(a.num) === artNum);
+        if (exact) return exact;
+      }
+      return trail.articles[0];
+    }
+    return null;
+  }
+
+  function renderSubNav() {
+    const due = getDueQuestions(false).length;
+    const errs = getErrorQuestions().length;
+    const btn = (id, label) => `
+      <button onclick="LeiSecaModule.setSubTab('${id}')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${subTab === id ? "bg-brand-600 text-white shadow-sm" : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"}">${label}</button>
+    `;
+    return `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div class="flex flex-wrap gap-1.5">
+          ${btn("trilhas", "🗺️ Trilhas")}
+          ${btn("revisoes", `🧠 Revisões SRS (${due})`)}
+          ${btn("importar", "📥 Importar .docx / JSON")}
+          ${btn("erros", `📕 Erros (${errs})`)}
+        </div>
+        <button onclick="LeiSecaModule.openNewDiscModal()" class="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-extrabold">➕ Nova Lei</button>
+      </div>
+    `;
+  }
+
+  function render(container) {
+    if (player) return renderPlayer(container);
+
+    if (subTab === "trilhas") renderTrilhas(container);
+    else if (subTab === "revisoes") renderRevisoes(container);
+    else if (subTab === "importar") renderImportar(container);
+    else if (subTab === "erros") renderErros(container);
+  }
+
+  function renderTrilhas(container) {
+    if (selectedDisc) {
+      const disc = getDisc(selectedDisc);
+      const trails = ls().trails.filter(t => t.disciplineId === selectedDisc).sort((a, b) => (a.order || 0) - (b.order || 0));
+      const listHtml = trails.length ? trails.map((t, idx) => {
+        const done = !!ls().progress.completedTrails[t.id];
+        const unlocked = done || idx === 0 || !!ls().progress.completedTrails[trails[idx - 1].id];
+        const qCount = (t.questions || []).length;
+        const artCount = (t.articles || []).length;
+        const hotCount = (t.articles || []).filter(a => isHot(selectedDisc, a.num)).length;
+
+        return `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border ${done ? "border-emerald-300 dark:border-emerald-800" : "border-slate-200 dark:border-slate-800"} p-4 ${!unlocked ? "opacity-70" : ""}">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                  <span class="px-2 py-0.5 rounded-full ${done ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : unlocked ? "bg-brand-100 text-brand-800 dark:bg-brand-950 dark:text-brand-300" : "bg-slate-200 text-slate-600"}">
+                    ${done ? "✅ Concluída" : unlocked ? `Trilha #${idx + 1}` : `🔒 Bloqueada`}
+                  </span>
+                  <span class="text-slate-500">⏱️ ${t.readingMin || 5} min • ${artCount} art.</span>
+                  ${hotCount ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">🔥 ${hotCount}/${artCount} Alta Inc.</span>` : ""}
+                  <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">🧩 ${qCount}/${MAX_Q_PER_TRAIL} quest.</span>
+                </div>
+                <h3 class="font-extrabold text-sm sm:text-base mt-1.5">${UI.esc(t.title)}</h3>
+                <div class="text-[11px] text-slate-500">${UI.esc(t.hierarchy)}</div>
+              </div>
+              <button onclick="LeiSecaModule.deleteTrail('${t.id}')" class="text-xs text-slate-400 hover:text-rose-600 p-1">🗑️</button>
+            </div>
+            <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-2">
+              <button ${!unlocked ? "disabled" : ""} onclick="LeiSecaModule.startReading('${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${unlocked ? "bg-brand-600 hover:bg-brand-700 text-white" : "bg-slate-200 text-slate-400"}">📖 Estudar Lei</button>
+              ${qCount ? `<button ${!unlocked ? "disabled" : ""} onclick="LeiSecaModule.startQuiz('trail','${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${unlocked ? "bg-indigo-600 hover:bg-indigo-700 text-white" : "bg-slate-200 text-slate-400"}">🚀 Quiz (${qCount})</button>` : ""}
+              <button onclick="LeiSecaModule.openTrailJsonModal('${t.id}')" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📥 JSON</button>
+            </div>
+          </div>
+        `;
+      }).join("") : `<div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">Nenhuma trilha importada para ${UI.esc(disc.short)}. Use a aba <b>Importar .docx / JSON</b>.</div>`;
+
+      container.innerHTML = `
+        ${renderSubNav()}
+        <div class="space-y-4">
+          <button onclick="LeiSecaModule.selectDisc(null)" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Todas as Leis</button>
+          <h2 class="font-black text-xl">${UI.esc(disc.name)}</h2>
+          <div class="space-y-3">${listHtml}</div>
+        </div>
+      `;
+      return;
+    }
+
+    const cards = ls().disciplines.map(d => {
+      const st = COLOR_STYLES[d.color] || COLOR_STYLES.slate;
+      const trails = ls().trails.filter(t => t.disciplineId === d.id);
+      const done = trails.filter(t => !!ls().progress.completedTrails[t.id]).length;
+      const pct = trails.length ? Math.round((done / trails.length) * 100) : 0;
+      const qCount = trails.reduce((s, t) => s + (t.questions || []).length, 0);
+      return `
+        <div onclick="LeiSecaModule.selectDisc('${d.id}')" class="cursor-pointer rounded-2xl border ${st.border} ${st.bg} p-4 hover:shadow-md transition flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between">
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${st.badge}">${UI.esc(d.short)}</span>
+              <span class="text-[11px] font-bold text-slate-500">${trails.length} trilha(s)</span>
+            </div>
+            <h3 class="font-extrabold text-sm mt-2">${UI.esc(d.name)}</h3>
+          </div>
+          <div>
+            <div class="flex justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+              <span>${qCount} quest. JSON</span><span>${pct}%</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
+              <div class="h-full ${st.bar}" style="width:${pct}%"></div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      ${renderSubNav()}
+      <div class="mb-4">
+        <h2 class="font-black text-xl sm:text-2xl">⚖️ Lei Seca — Edital TJSP</h2>
+        <p class="text-xs text-slate-500">Leitura cirúrgica em 4 cores + treino ativo com questões JSON (até 10/trilha) e SRS ponderado pelos 482 artigos.</p>
+      </div>
+      <div class="resp-grid-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${cards}</div>
+    `;
+  }
+
+  function renderRevisoes(container) {
+    const dueAll = getDueQuestions(false);
+    const dueHot = getDueQuestions(true);
+    const offset = state.settings.simulatedDaysOffset || 0;
+    container.innerHTML = `
+      ${renderSubNav()}
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 max-w-2xl">
+        <div class="flex items-center justify-between">
+          <h2 class="font-extrabold text-lg">🧠 Revisão Espaçada da Lei Seca</h2>
+          <span class="text-xs font-bold text-slate-500">${UI.todayKey()} ${offset ? `(${offset > 0 ? "+" : ""}${offset}d)` : ""}</span>
+        </div>
+        <p class="text-xs text-slate-600 dark:text-slate-300">Os 482 artigos de <b>🔥 Alta Incidência VUNESP</b> retornam em ciclos mais curtos (1d / 2d / 4d, teto 14d) e ficam no topo da fila.</p>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="LeiSecaModule.startQuiz('srs')" class="flex-1 py-3 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold">🧠 Revisar Todas (${dueAll.length})</button>
+          <button onclick="LeiSecaModule.startQuiz('srs_hot')" class="flex-1 py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold">🔥 Só Alta Incidência (${dueHot.length})</button>
+        </div>
+        <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+          <span class="text-slate-500">Simulador de Data:</span>
+          <button onclick="LeiSecaModule.shiftDays(-1)" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">-1d</button>
+          <button onclick="LeiSecaModule.shiftDays(0)" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">Hoje</button>
+          <button onclick="LeiSecaModule.shiftDays(1)" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">+1d</button>
+          <button onclick="LeiSecaModule.shiftDays(3)" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">+3d</button>
+          <button onclick="LeiSecaModule.shiftDays(7)" class="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">+7d</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderImportar(container) {
+    const discOpts = ls().disciplines.map(d => `<option value="${d.id}">${UI.esc(d.short)} — ${UI.esc(d.name)}</option>`).join("");
+    const trailOpts = `<option value="">Automático (cruzar disciplineId + artigoRef)</option>` +
+      ls().trails.map(t => `<option value="${t.id}">[${UI.esc(getDisc(t.disciplineId).short)}] ${UI.esc(t.title)} (${(t.questions || []).length}/${MAX_Q_PER_TRAIL})</option>`).join("");
+
+    const body = importMode === "lei" ? `
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1">Legislação</label>
+            <select id="lsDiscSelect" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${discOpts}</select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1">Arquivo .docx da Lei Seca</label>
+            <input type="file" accept=".docx" onchange="LeiSecaModule.handleDocx(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-600 file:text-white file:font-bold" />
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-xs font-bold"><input id="lsSplitCheck" type="checkbox" checked /> Dividir blocos com mais de 6 artigos automaticamente</label>
+        <textarea id="lsRawText" rows="7" placeholder="Cole o texto literal da lei aqui..." class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+        <button onclick="LeiSecaModule.previewLaw()" class="w-full py-2.5 rounded-xl bg-brand-600 text-white text-xs font-extrabold">🔍 Analisar e Auditar Trilhas</button>
+        ${pendingPreview ? `
+          <div class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 space-y-2">
+            <div class="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
+              📊 ${pendingPreview.trails.length} trilha(s) • ${pendingPreview.mappedArticles}/${pendingPreview.totalDetected || pendingPreview.mappedArticles} artigos • 🔥 ${pendingPreview.highIncidenceCount} Alta Incidência
+            </div>
+            <button onclick="LeiSecaModule.confirmLaw()" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">✅ Salvar Trilhas</button>
+          </div>
+        ` : ""}
+      </div>
+    ` : `
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap justify-between gap-2">
+          <div class="text-xs font-extrabold">🧩 Importar Questões JSON (Lacuna / VUNESP • até ${MAX_Q_PER_TRAIL}/trilha)</div>
+          <div class="flex gap-1.5">
+            <button onclick="LeiSecaModule.copyTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
+            <button onclick="LeiSecaModule.downloadTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <select id="lsJsonDisc" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"><option value="">Disciplina pelo JSON</option>${discOpts}</select>
+          <select id="lsJsonTrail" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${trailOpts}</select>
+          <select id="lsJsonMode" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+            <option value="append">Adicionar (até ${MAX_Q_PER_TRAIL})</option>
+            <option value="replace">Substituir</option>
+          </select>
+        </div>
+        <input type="file" accept=".json" onchange="LeiSecaModule.handleJsonFile(event,'lsJsonText')" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:font-bold" />
+        <textarea id="lsJsonText" rows="9" placeholder='Cole aqui o JSON...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+        <button onclick="LeiSecaModule.runBatchJson()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">✅ Importar Questões JSON</button>
+      </div>
+    `;
+
+    container.innerHTML = `
+      ${renderSubNav()}
+      <div class="flex gap-2 bg-slate-200/70 dark:bg-slate-900 p-1 rounded-2xl max-w-md text-xs font-extrabold mb-4">
+        <button onclick="LeiSecaModule.setImportMode('lei')" class="flex-1 py-2 rounded-xl ${importMode === "lei" ? "bg-white dark:bg-slate-800 shadow text-brand-600" : "text-slate-500"}">📄 Lei Seca (.docx)</button>
+        <button onclick="LeiSecaModule.setImportMode('json')" class="flex-1 py-2 rounded-xl ${importMode === "json" ? "bg-white dark:bg-slate-800 shadow text-indigo-600" : "text-slate-500"}">🧩 Questões JSON</button>
+      </div>
+      ${body}
+    `;
+  }
+
+  function renderErros(container) {
+    const errs = getErrorQuestions();
+    const list = errs.length ? errs.map(q => `
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 p-4 space-y-1.5">
+        <div class="flex justify-between text-[11px] font-bold">
+          <span>${UI.esc(getDisc(q.disciplineId).short)} • ${UI.esc(q.artigoRef)}</span>
+          <button onclick="LeiSecaModule.clearError('${q.id}')" class="text-emerald-600">✓ Resolvido</button>
+        </div>
+        <div class="text-sm">${UI.esc(q.enunciado)}</div>
+        <div class="text-xs font-bold text-emerald-700 dark:text-emerald-400">📌 ${UI.esc(q.correcao)}</div>
+      </div>
+    `).join("") : `<div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500">🎉 Caderno de Erros da Lei Seca zerado!</div>`;
+
+    container.innerHTML = `
+      ${renderSubNav()}
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-black text-xl">📕 Caderno de Erros — Lei Seca</h2>
+        ${errs.length ? `<button onclick="LeiSecaModule.startQuiz('errors')" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">🔁 Revisar (${errs.length})</button>` : ""}
+      </div>
+      <div class="space-y-2.5">${list}</div>
+    `;
+  }
+
+  function renderPlayer(container) {
+    if (player.mode === "reading") {
+      const trail = ls().trails.find(t => t.id === player.trailId);
+      if (!trail) { player = null; return render(container); }
+      const qCount = (trail.questions || []).length;
+      const marksClass = state.settings.showMarks ? "" : "marks-off";
+      const artsHtml = (trail.articles || []).map(a => `
+        <article class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
+          <div class="flex justify-between items-center mb-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <span class="font-extrabold text-sm text-brand-700 dark:text-brand-400">${UI.esc(a.num)}</span>
+            ${isHot(trail.disciplineId, a.num) ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">🔥 Alta Incidência</span>' : ""}
+          </div>
+          <div class="text-sm sm:text-[15px] ${marksClass}">${renderArticleHtml(a.rawText)}</div>
+          ${a.vunespNote ? `<div class="mt-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-xs font-semibold text-amber-900 dark:text-amber-200">${UI.esc(a.vunespNote)}</div>` : ""}
+        </article>
+      `).join("");
+
+      container.innerHTML = `
+        <div class="space-y-4">
+          <div class="flex flex-wrap justify-between gap-2">
+            <button onclick="LeiSecaModule.exitPlayer()" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Voltar</button>
+            <div class="flex gap-2">
+              <span class="px-3 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950/50 text-brand-700 dark:text-brand-300 text-xs font-black">⏱️ <span id="lsReadTimer">${String(Math.floor(secondsLeft/60)).padStart(2,"0")}:${String(secondsLeft%60).padStart(2,"0")}</span></span>
+              <button onclick="LeiSecaModule.toggleMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">${state.settings.showMarks ? "🎨 ON" : "🎨 OFF"}</button>
+            </div>
+          </div>
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
+            <div class="text-[11px] font-bold text-brand-600">${UI.esc(getDisc(trail.disciplineId).short)} • ${UI.esc(trail.hierarchy)}</div>
+            <h2 class="font-extrabold text-lg mt-1">${UI.esc(trail.title)}</h2>
+          </div>
+          <div class="space-y-3">${artsHtml}</div>
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap justify-between items-center gap-2">
+            <div class="text-xs font-bold">${qCount}/${MAX_Q_PER_TRAIL} questões JSON na trilha</div>
+            <div class="flex gap-2">
+              <button onclick="LeiSecaModule.openTrailJsonModal('${trail.id}')" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📥 JSON</button>
+              ${qCount ? `<button onclick="LeiSecaModule.startQuiz('trail','${trail.id}')" class="px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-extrabold">🚀 Iniciar Quiz (${qCount})</button>`
+                : `<button onclick="LeiSecaModule.completeReadOnly('${trail.id}')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">✅ Concluir Leitura</button>`}
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (player.mode === "summary") {
+      const pct = Math.round((player.correct / player.questions.length) * 100);
+      const passed = player.kind === "trail" && pct === 100;
+      container.innerHTML = `
+        <div class="max-w-lg mx-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 text-center space-y-4">
+          <div class="text-5xl">${pct === 100 ? "🏆" : "📚"}</div>
+          <h2 class="font-extrabold text-lg">${UI.esc(player.title)}</h2>
+          <div class="text-4xl font-black ${pct === 100 ? "text-emerald-600" : "text-brand-600"}">${pct}%</div>
+          <p class="text-xs text-slate-500">Acertos: <b>${player.correct}/${player.questions.length}</b></p>
+          ${player.kind === "trail" ? (passed
+            ? `<div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-xs font-bold text-emerald-700 dark:text-emerald-300">✅ 100% atingido! Trilha concluída e agendada no SRS.</div>`
+            : `<div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-xs font-bold text-amber-800 dark:text-amber-200">⚠️ Atinja 100% para desbloquear a próxima trilha.</div>`) : ""}
+          <div class="flex justify-center gap-2">
+            ${player.kind === "trail" && !passed ? `<button onclick="LeiSecaModule.startQuiz('trail','${player.trailId}')" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold">🔁 Refazer</button>` : ""}
+            <button onclick="LeiSecaModule.exitPlayer()" class="px-5 py-2 rounded-xl bg-brand-600 text-white text-xs font-extrabold">Voltar</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const q = player.questions[player.idx];
+    const enunciadoHtml = UI.esc(q.enunciado).replace(/(\[\s*\d*\.?\s*_+\s*\]|_{3,})/g, '<span class="cloze-blank">$1</span>');
+    const optsHtml = q.opcoes.map((opt, i) => {
+      let cls = "border-slate-200 dark:border-slate-700 hover:border-brand-500";
+      if (player.answered) {
+        if (i === q.respostaCorreta) cls = "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50";
+        else if (i === player.selectedIdx) cls = "border-rose-500 bg-rose-50 dark:bg-rose-950/50";
+        else cls = "border-slate-200 dark:border-slate-800 opacity-60";
+      }
+      return `<button ${player.answered ? "disabled" : ""} onclick="LeiSecaModule.answer(${i})" class="w-full text-left p-3.5 rounded-xl border-2 flex gap-3 transition ${cls}">
+        <span class="w-6 h-6 shrink-0 rounded-lg bg-slate-100 dark:bg-slate-800 font-black text-xs flex items-center justify-center">${String.fromCharCode(65 + i)}</span>
+        <span class="text-sm">${UI.esc(opt)}</span>
+      </button>`;
+    }).join("");
+
+    let fbHtml = "";
+    if (player.answered) {
+      const ok = player.selectedIdx === q.respostaCorreta;
+      const fullArt = findFullArticle(q);
+      fbHtml = `
+        <div class="mt-4 space-y-3">
+          <div class="p-4 rounded-2xl border ${ok ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300" : "bg-rose-50 dark:bg-rose-950/40 border-rose-300"} text-xs space-y-1.5">
+            <div class="font-extrabold text-sm">${ok ? "✅ Correta!" : "❌ Incorreta"}</div>
+            ${q.gabaritoLacunas?.length ? `<div><b>🔑 Lacunas:</b> ${q.gabaritoLacunas.map(UI.esc).join(" | ")}</div>` : ""}
+            ${q.correcao ? `<div class="font-bold">📌 ${UI.esc(q.correcao)}</div>` : ""}
+            ${q.justificativa ? `<div><b>Justificativa:</b> ${UI.esc(q.justificativa)}</div>` : ""}
+          </div>
+          ${fullArt ? `
+            <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div class="text-xs font-extrabold text-brand-700 dark:text-brand-400 mb-2">📖 Artigo Completo — ${UI.esc(fullArt.num)}</div>
+              <div class="text-xs sm:text-sm ${state.settings.showMarks ? "" : "marks-off"}">${renderArticleHtml(fullArt.rawText)}</div>
+            </div>
+          ` : ""}
+          <button onclick="LeiSecaModule.nextQ()" class="w-full py-3 rounded-xl bg-brand-600 text-white font-extrabold text-sm">${player.idx + 1 < player.questions.length ? "Próxima →" : "Finalizar 🏁"}</button>
+        </div>
+      `;
+    }
+
+    container.innerHTML = `
+      <div class="max-w-3xl mx-auto space-y-4">
+        <div class="flex justify-between items-center">
+          <button onclick="LeiSecaModule.exitPlayer()" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">✕ Sair</button>
+          <span class="text-xs font-extrabold">Questão ${player.idx + 1} de ${player.questions.length}</span>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4">
+          <div class="flex flex-wrap gap-1.5 text-[11px] font-bold">
+            <span class="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800">${UI.esc(getDisc(q.disciplineId).short)}</span>
+            ${q.artigoRef ? `<span class="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300">${UI.esc(q.artigoRef)}</span>` : ""}
+            ${isHot(q.disciplineId, q.artigoRef) ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">🔥 Alta Incidência</span>' : ""}
+          </div>
+          <div class="text-sm sm:text-base leading-relaxed whitespace-pre-line">${enunciadoHtml}</div>
+          <div class="space-y-2">${optsHtml}</div>
+          ${fbHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  return {
+    render,
+    stopTimers,
+    getDueCount: () => getDueQuestions(false).length,
+    setSubTab(t) { subTab = t; player = null; stopTimers(); App.render(); },
+    selectDisc(id) { selectedDisc = id; App.render(); },
+    setImportMode(m) { importMode = m; App.render(); },
+    shiftDays(d) { state.settings.simulatedDaysOffset = d === 0 ? 0 : (state.settings.simulatedDaysOffset || 0) + d; persistState(false); App.render(); },
+    copyTemplate: () => UI.copyText(JSON.stringify(JSON_TEMPLATE, null, 2), "Modelo JSON Lei Seca copiado!"),
+    downloadTemplate: () => UI.downloadJson(JSON_TEMPLATE, "modelo_lei_seca_vunesp.json"),
+
+    async handleDocx(e) {
+      const f = e.target.files?.[0]; if (!f) return;
+      try {
+        document.getElementById("lsRawText").value = await UI.extractDocxText(f);
+        UI.toast("Texto extraído do .docx!", "success");
+      } catch (err) { UI.toast("Erro no .docx: " + err.message, "error"); }
+    },
+
+    handleJsonFile(e, targetId) {
+      const f = e.target.files?.[0]; if (!f) return;
+      const r = new FileReader();
+      r.onload = () => { const el = document.getElementById(targetId); if (el) el.value = r.result || ""; };
+      r.readAsText(f, "UTF-8");
+    },
+
+    previewLaw() {
+      const discId = document.getElementById("lsDiscSelect")?.value;
+      const split = !!document.getElementById("lsSplitCheck")?.checked;
+      const raw = document.getElementById("lsRawText")?.value.trim();
+      if (!raw) return UI.toast("Cole o texto ou envie um .docx.", "warn");
+      const pv = parseLawText(raw, discId, split);
+      if (!pv.trails.length) return UI.toast("Nenhum Art. identificado.", "error");
+      pendingPreview = pv;
+      App.render();
+    },
+
+    confirmLaw() {
+      if (!pendingPreview) return;
+      ls().trails.push(...pendingPreview.trails);
+      selectedDisc = pendingPreview.disciplineId;
+      const n = pendingPreview.trails.length;
+      pendingPreview = null;
+      persistState(true);
+      UI.toast(`${n} trilha(s) adicionada(s)!`, "success");
+      subTab = "trilhas";
+      App.render();
+    },
+
+    runBatchJson() {
+      const raw = document.getElementById("lsJsonText")?.value.trim();
+      if (!raw) return UI.toast("Cole o JSON primeiro.", "warn");
+      try {
+        const res = importJsonBatch(raw, document.getElementById("lsJsonDisc")?.value || "", document.getElementById("lsJsonTrail")?.value || "", document.getElementById("lsJsonMode")?.value || "append");
+        UI.toast(`${res.totalAdded} questão(ões) importada(s) em ${res.trailsCount} trilha(s)!`, "success");
+        App.render();
+      } catch (err) { UI.toast("Erro JSON: " + err.message, "error"); }
+    },
+
+    openTrailJsonModal(trailId) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t) return;
+      UI.openModal(`📥 JSON — ${t.title}`, `
+        <div class="space-y-3">
+          <div class="text-xs text-slate-500">Artigos: ${(t.articles || []).map(a => a.num).join(", ")} • Atuais: ${(t.questions || []).length}/${MAX_Q_PER_TRAIL}</div>
+          <div class="flex flex-wrap justify-between gap-2">
+            <select id="lsModalMode" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+              <option value="append">Adicionar (até ${MAX_Q_PER_TRAIL})</option>
+              <option value="replace">Substituir questões</option>
+            </select>
+            <div class="flex gap-1.5">
+              <button onclick="LeiSecaModule.copyTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
+              <button onclick="LeiSecaModule.downloadTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
+            </div>
+          </div>
+          <input type="file" accept=".json" onchange="LeiSecaModule.handleJsonFile(event,'lsModalJson')" class="w-full text-xs" />
+          <textarea id="lsModalJson" rows="9" placeholder="Cole o JSON das questões..." class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="LeiSecaModule.submitTrailJson('${t.id}')" class="w-full py-2.5 rounded-xl bg-brand-600 text-white text-xs font-extrabold">✅ Importar nesta Trilha</button>
+        </div>
+      `);
+    },
+
+    submitTrailJson(trailId) {
+      const raw = document.getElementById("lsModalJson")?.value.trim();
+      const mode = document.getElementById("lsModalMode")?.value || "append";
+      if (!raw) return UI.toast("Cole o JSON.", "warn");
+      try {
+        const res = importJsonBatch(raw, "", trailId, mode);
+        UI.closeModal();
+        UI.toast(`${res.totalAdded} questão(ões) importada(s)!`, "success");
+        App.render();
+      } catch (err) { UI.toast("Erro JSON: " + err.message, "error"); }
+    },
+
+    openNewDiscModal() {
+      UI.openModal("➕ Nova Legislação (Lei Seca)", `
+        <div class="space-y-3">
+          <input id="lsNewName" placeholder="Nome completo da lei" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
+          <input id="lsNewShort" placeholder="Sigla curta" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
+          <select id="lsNewColor" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm">
+            <option value="blue">Azul</option><option value="emerald">Verde</option><option value="indigo">Índigo</option><option value="rose">Rosa</option><option value="amber">Âmbar</option><option value="purple">Roxo</option>
+          </select>
+          <button onclick="LeiSecaModule.saveNewDisc()" class="w-full py-2.5 rounded-xl bg-brand-600 text-white text-xs font-extrabold">Salvar</button>
+        </div>
+      `);
+    },
+
+    saveNewDisc() {
+      const name = document.getElementById("lsNewName")?.value.trim();
+      const short = document.getElementById("lsNewShort")?.value.trim();
+      const color = document.getElementById("lsNewColor")?.value || "blue";
+      if (!name || !short) return UI.toast("Preencha nome e sigla.", "warn");
+      ls().disciplines.push({ id: "lei_" + Date.now().toString(36), name, short, color });
+      persistState(true);
+      UI.closeModal();
+      App.render();
+    },
+
+    deleteTrail(id) {
+      if (!confirm("Excluir esta trilha e suas questões?")) return;
+      ls().trails = ls().trails.filter(t => t.id !== id);
+      delete ls().progress.completedTrails[id];
+      persistState(true);
+      App.render();
+    },
+
+    clearError(qId) {
+      delete ls().progress.errors[qId];
+      persistState(true);
+      App.render();
+    },
+
+    startReading(trailId) {
+      const t = ls().trails.find(x => x.id === trailId); if (!t) return;
+      stopTimers();
+      player = { mode: "reading", trailId };
+      secondsLeft = (t.readingMin || 5) * 60;
+      App.render();
+      timerId = setInterval(() => {
+        if (secondsLeft > 0) {
+          secondsLeft--;
+          const el = document.getElementById("lsReadTimer");
+          if (el) el.textContent = `${String(Math.floor(secondsLeft/60)).padStart(2,"0")}:${String(secondsLeft%60).padStart(2,"0")}`;
+        } else stopTimers();
+      }, 1000);
+    },
+
+    toggleMarks() { state.settings.showMarks = !state.settings.showMarks; persistState(false); App.render(); },
+
+    completeReadOnly(trailId) {
+      stopTimers();
+      ls().progress.completedTrails[trailId] = { completedAt: UI.nowMs(), score: 100 };
+      UI.touchStreak(15);
+      persistState(true);
+      player = null;
+      UI.toast("Leitura concluída!", "success");
+      App.render();
+    },
+
+    startQuiz(kind, trailId = null) {
+      stopTimers();
+      let questions = [], title = "Treino Lei Seca";
+      if (kind === "trail") {
+        const t = ls().trails.find(x => x.id === trailId);
+        if (!t || !(t.questions || []).length) return UI.toast("Importe questões JSON nesta trilha primeiro.", "warn");
+        questions = t.questions.map(q => ({ ...q, trailId: t.id, disciplineId: t.disciplineId }));
+        title = t.title;
+      } else if (kind === "srs" || kind === "srs_hot") {
+        questions = getDueQuestions(kind === "srs_hot");
+        title = kind === "srs_hot" ? "🔥 Revisão Alta Incidência" : "🧠 Revisão SRS Lei Seca";
+      } else if (kind === "errors") {
+        questions = getErrorQuestions();
+        title = "📕 Caderno de Erros — Lei Seca";
+      }
+      if (!questions.length) return UI.toast("Nenhuma questão disponível.", "info");
+      player = { mode: "quiz", kind, trailId, title, questions, idx: 0, correct: 0, answered: false, selectedIdx: null };
+      App.render();
+    },
+
+    answer(i) {
+      if (!player || player.answered) return;
+      const q = player.questions[player.idx];
+      player.answered = true;
+      player.selectedIdx = i;
+      const ok = i === q.respostaCorreta;
+      if (ok) player.correct++;
+      registerAnswer(q, ok);
+      App.render();
+    },
+
+    nextQ() {
+      if (!player) return;
+      if (player.idx + 1 < player.questions.length) {
+        player.idx++; player.answered = false; player.selectedIdx = null;
+      } else {
+        if (player.kind === "trail" && player.correct === player.questions.length && player.trailId) {
+          ls().progress.completedTrails[player.trailId] = { completedAt: UI.nowMs(), score: 100 };
+          const t = ls().trails.find(x => x.id === player.trailId);
+          (t?.questions || []).forEach(q => {
+            if (!ls().progress.srs[q.id]) ls().progress.srs[q.id] = { reps: 1, intervalDays: 1, nextReview: UI.nowMs() + 86400000 };
+          });
+          UI.touchStreak(25);
+          persistState(true);
+        }
+        player.mode = "summary";
+      }
+      App.render();
+    },
+
+    exitPlayer() { stopTimers(); player = null; App.render(); }
+  };
+})();
