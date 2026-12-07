@@ -1,7 +1,7 @@
 // =========================================================
 // js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
 // Firebase Auth + IndexedDB + Firestore Fragmentado + Router
-// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas
+// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas (Individual/Geral)
 // =========================================================
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
@@ -1014,61 +1014,78 @@ const App = {
   },
 
   // ---------------------------------------------------------
-  // EXPORTADOR DE MAPA DAS TRILHAS (PARA GERAR QUESTÕES EM LOTE)
+  // EXPORTADOR DE MAPA DAS TRILHAS (COMPLETO OU POR DISCIPLINA)
   // ---------------------------------------------------------
-  buildTrailsMap() {
-    const leiSeca = (state.leiSeca?.disciplines || []).map(d => {
-      const trails = (state.leiSeca?.trails || [])
-        .filter(t => t.disciplineId === d.id)
-        .sort((a, b) => (a.order || 0) - (b.order || 0))
-        .map(t => ({
-          trailId: t.id,
-          order: t.order || 0,
-          title: t.title,
-          hierarchy: t.hierarchy || "",
-          artigos: (t.articles || []).map(a => a.num),
-          qtdQuestoesAtual: (t.questions || []).length
-        }));
-      return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
-    }).filter(d => d.totalTrilhas > 0);
+  buildTrailsMap(filterKey = "all") {
+    const [scope, targetId] = filterKey === "all" ? ["all", null] : filterKey.split(":");
 
-    const basicos = (state.basicos?.disciplines || []).map(d => {
-      const trails = (state.basicos?.trails || [])
-        .filter(t => t.disciplineId === d.id)
-        .sort((a, b) => (a.order || 0) - (b.order || 0))
-        .map(t => ({
-          trailId: t.id,
-          order: t.order || 0,
-          title: t.title,
-          summary: t.summary || "",
-          qtdRevisaoAtual: (t.revisaoEstrategica || []).length,
-          qtdQuestoesAtual: (t.questions || []).length
-        }));
-      return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
-    }).filter(d => d.totalTrilhas > 0);
+    const leiSeca = (scope === "all" || scope === "lei")
+      ? (state.leiSeca?.disciplines || [])
+          .filter(d => !targetId || d.id === targetId)
+          .map(d => {
+            const trails = (state.leiSeca?.trails || [])
+              .filter(t => t.disciplineId === d.id)
+              .sort((a, b) => (a.order || 0) - (b.order || 0))
+              .map(t => ({
+                trailId: t.id,
+                order: t.order || 0,
+                title: t.title,
+                hierarchy: t.hierarchy || "",
+                artigos: (t.articles || []).map(a => a.num),
+                qtdQuestoesAtual: (t.questions || []).length
+              }));
+            return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
+          })
+          .filter(d => d.totalTrilhas > 0)
+      : [];
+
+    const basicos = (scope === "all" || scope === "bas")
+      ? (state.basicos?.disciplines || [])
+          .filter(d => !targetId || d.id === targetId)
+          .map(d => {
+            const trails = (state.basicos?.trails || [])
+              .filter(t => t.disciplineId === d.id)
+              .sort((a, b) => (a.order || 0) - (b.order || 0))
+              .map(t => ({
+                trailId: t.id,
+                order: t.order || 0,
+                title: t.title,
+                summary: t.summary || "",
+                qtdRevisaoAtual: (t.revisaoEstrategica || []).length,
+                qtdQuestoesAtual: (t.questions || []).length
+              }));
+            return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
+          })
+          .filter(d => d.totalTrilhas > 0)
+      : [];
 
     return {
       geradoEm: UI.todayKey(),
       plataforma: "Decorei TJSP",
+      filtro: filterKey,
       leiSeca,
       basicos
     };
   },
 
   exportTrailsMapJson() {
-    const map = this.buildTrailsMap();
+    const filterKey = document.getElementById("mapDiscFilter")?.value || "all";
+    const map = this.buildTrailsMap(filterKey);
     if (!map.leiSeca.length && !map.basicos.length) {
-      return UI.toast("Nenhuma trilha cadastrada para exportar.", "warn");
+      return UI.toast("Nenhuma trilha cadastrada neste filtro.", "warn");
     }
-    UI.downloadJson(map, `mapa_trilhas_tjsp_${UI.todayKey()}.json`);
+    const suffix = filterKey === "all" ? "completo" : filterKey.split(":")[1];
+    UI.downloadJson(map, `mapa_trilhas_${suffix}_${UI.todayKey()}.json`);
   },
 
   copyTrailsMapForAI() {
-    const map = this.buildTrailsMap();
+    const filterKey = document.getElementById("mapDiscFilter")?.value || "all";
+    const map = this.buildTrailsMap(filterKey);
     if (!map.leiSeca.length && !map.basicos.length) {
-      return UI.toast("Nenhuma trilha cadastrada para copiar.", "warn");
+      return UI.toast("Nenhuma trilha cadastrada neste filtro.", "warn");
     }
-    const lines = ["=== MAPA DE TRILHAS — DECOREI TJSP ===", ""];
+    const label = filterKey === "all" ? "COMPLETO" : filterKey.split(":")[1].toUpperCase();
+    const lines = [`=== MAPA DE TRILHAS — DECOREI TJSP (${label}) ===`, ""];
 
     if (map.leiSeca.length) {
       lines.push("## LEI SECA");
@@ -1091,7 +1108,7 @@ const App = {
       });
     }
 
-    UI.copyText(lines.join("\n"), "Mapa das trilhas copiado para colar na IA!");
+    UI.copyText(lines.join("\n"), "Mapa copiado para colar na IA!");
   },
 
   importBackup(evt) {
@@ -1114,6 +1131,17 @@ const App = {
 
   renderAjustes(container) {
     const hasFb = !!getActiveFirebaseConfig();
+
+    const leiMapOpts = (state.leiSeca?.disciplines || []).map(d => {
+      const cnt = (state.leiSeca?.trails || []).filter(t => t.disciplineId === d.id).length;
+      return `<option value="lei:${d.id}">${UI.esc(d.short)} — ${UI.esc(d.name)} (${cnt} trilha${cnt === 1 ? "" : "s"})</option>`;
+    }).join("");
+
+    const basMapOpts = (state.basicos?.disciplines || []).map(d => {
+      const cnt = (state.basicos?.trails || []).filter(t => t.disciplineId === d.id).length;
+      return `<option value="bas:${d.id}">${UI.esc(d.short)} — ${UI.esc(d.name)} (${cnt} trilha${cnt === 1 ? "" : "s"})</option>`;
+    }).join("");
+
     container.innerHTML = `
       <div class="space-y-4 max-w-2xl">
         <h2 class="font-black text-xl sm:text-2xl">⚙️ Ajustes & Sincronização</h2>
@@ -1141,8 +1169,13 @@ const App = {
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
           <div>
             <div class="font-extrabold text-sm">🗺️ Mapa das Trilhas (para gerar Questões em Lote)</div>
-            <div class="text-xs text-slate-500">Exporta apenas IDs, títulos e artigos de Lei Seca e Básicos, pronto para usar em prompts de criação de questões JSON.</div>
+            <div class="text-xs text-slate-500">Exporte todas as matérias ou selecione apenas uma disciplina específica (ex.: CP, CF/88, CPP, Português).</div>
           </div>
+          <select id="mapDiscFilter" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+            <option value="all">Todas as Disciplinas (Lei Seca + Básicos)</option>
+            <optgroup label="Lei Seca">${leiMapOpts}</optgroup>
+            <optgroup label="Conhecimentos Básicos">${basMapOpts}</optgroup>
+          </select>
           <div class="flex flex-wrap gap-2">
             <button onclick="App.copyTrailsMapForAI()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">📋 Copiar Mapa p/ IA</button>
             <button onclick="App.exportTrailsMapJson()" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-extrabold hover:bg-slate-100 dark:hover:bg-slate-800">⬇️ Baixar Mapa (.json)</button>
