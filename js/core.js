@@ -6,12 +6,12 @@
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
 const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: "COLE_SUA_API_KEY_AQUI",
-  authDomain: "SEU_PROJETO.firebaseapp.com",
-  projectId: "SEU_PROJETO",
-  storageBucket: "SEU_PROJETO.firebasestorage.app",
-  messagingSenderId: "SEU_SENDER_ID",
-  appId: "SEU_APP_ID"
+apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
+  authDomain: "decoreitjsp.firebaseapp.com",
+  projectId: "decoreitjsp",
+  storageBucket: "decoreitjsp.firebasestorage.app",
+  messagingSenderId: "488268513679",
+  appId: "1:488268513679:web:d8f564b366b59329b88bfa"
 };
 
 const FIREBASE_CFG_LS_KEY = "decorei_tjsp_firebase_config";
