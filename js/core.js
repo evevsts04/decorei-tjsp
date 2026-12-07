@@ -1,12 +1,12 @@
 // =========================================================
 // js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
 // Firebase Auth + IndexedDB + Firestore Fragmentado + Router
-// HighlightEngine (JSON Automático + Grifo Manual 4 Cores)
+// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas
 // =========================================================
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
 const DEFAULT_FIREBASE_CONFIG = {
-apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
+  apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
   authDomain: "decoreitjsp.firebaseapp.com",
   projectId: "decoreitjsp",
   storageBucket: "decoreitjsp.firebasestorage.app",
@@ -1013,6 +1013,87 @@ const App = {
     UI.downloadJson(state, `decorei_tjsp_backup_${UI.todayKey()}.json`);
   },
 
+  // ---------------------------------------------------------
+  // EXPORTADOR DE MAPA DAS TRILHAS (PARA GERAR QUESTÕES EM LOTE)
+  // ---------------------------------------------------------
+  buildTrailsMap() {
+    const leiSeca = (state.leiSeca?.disciplines || []).map(d => {
+      const trails = (state.leiSeca?.trails || [])
+        .filter(t => t.disciplineId === d.id)
+        .sort((a, b) => (a.order || 0) - (b.order || 0))
+        .map(t => ({
+          trailId: t.id,
+          order: t.order || 0,
+          title: t.title,
+          hierarchy: t.hierarchy || "",
+          artigos: (t.articles || []).map(a => a.num),
+          qtdQuestoesAtual: (t.questions || []).length
+        }));
+      return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
+    }).filter(d => d.totalTrilhas > 0);
+
+    const basicos = (state.basicos?.disciplines || []).map(d => {
+      const trails = (state.basicos?.trails || [])
+        .filter(t => t.disciplineId === d.id)
+        .sort((a, b) => (a.order || 0) - (b.order || 0))
+        .map(t => ({
+          trailId: t.id,
+          order: t.order || 0,
+          title: t.title,
+          summary: t.summary || "",
+          qtdRevisaoAtual: (t.revisaoEstrategica || []).length,
+          qtdQuestoesAtual: (t.questions || []).length
+        }));
+      return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
+    }).filter(d => d.totalTrilhas > 0);
+
+    return {
+      geradoEm: UI.todayKey(),
+      plataforma: "Decorei TJSP",
+      leiSeca,
+      basicos
+    };
+  },
+
+  exportTrailsMapJson() {
+    const map = this.buildTrailsMap();
+    if (!map.leiSeca.length && !map.basicos.length) {
+      return UI.toast("Nenhuma trilha cadastrada para exportar.", "warn");
+    }
+    UI.downloadJson(map, `mapa_trilhas_tjsp_${UI.todayKey()}.json`);
+  },
+
+  copyTrailsMapForAI() {
+    const map = this.buildTrailsMap();
+    if (!map.leiSeca.length && !map.basicos.length) {
+      return UI.toast("Nenhuma trilha cadastrada para copiar.", "warn");
+    }
+    const lines = ["=== MAPA DE TRILHAS — DECOREI TJSP ===", ""];
+
+    if (map.leiSeca.length) {
+      lines.push("## LEI SECA");
+      map.leiSeca.forEach(d => {
+        lines.push(`\n[${d.disciplineId}] ${d.name}`);
+        d.trilhas.forEach(t => {
+          lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Artigos: ${t.artigos.join(", ")} | Questões: ${t.qtdQuestoesAtual}/10`);
+        });
+      });
+      lines.push("");
+    }
+
+    if (map.basicos.length) {
+      lines.push("## CONHECIMENTOS BÁSICOS");
+      map.basicos.forEach(d => {
+        lines.push(`\n[${d.disciplineId}] ${d.name}`);
+        d.trilhas.forEach(t => {
+          lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Rev: ${t.qtdRevisaoAtual} | Questões: ${t.qtdQuestoesAtual}/15`);
+        });
+      });
+    }
+
+    UI.copyText(lines.join("\n"), "Mapa das trilhas copiado para colar na IA!");
+  },
+
   importBackup(evt) {
     const file = evt.target.files?.[0];
     if (!file) return;
@@ -1055,6 +1136,17 @@ const App = {
           <button onclick="HighlightEngine.openImportModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold">
             📥 Importar / Editar JSON
           </button>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <div>
+            <div class="font-extrabold text-sm">🗺️ Mapa das Trilhas (para gerar Questões em Lote)</div>
+            <div class="text-xs text-slate-500">Exporta apenas IDs, títulos e artigos de Lei Seca e Básicos, pronto para usar em prompts de criação de questões JSON.</div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="App.copyTrailsMapForAI()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">📋 Copiar Mapa p/ IA</button>
+            <button onclick="App.exportTrailsMapJson()" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-extrabold hover:bg-slate-100 dark:hover:bg-slate-800">⬇️ Baixar Mapa (.json)</button>
+          </div>
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
