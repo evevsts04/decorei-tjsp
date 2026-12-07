@@ -1,7 +1,7 @@
 // =========================================================
 // js/basicos.js — Módulo 2: Conhecimentos Básicos (TJSP)
 // 100% Independente • Conectado ao state.basicos
-// Teoria Estruturada (.docx HTML / texto) + Grifos + Revisão + Exercícios
+// Teoria Estruturada (.docx HTML / texto) + Grifo 4 Cores + Revisão + Exercícios
 // =========================================================
 
 window.BasicosModule = (() => {
@@ -346,7 +346,7 @@ window.BasicosModule = (() => {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="font-black text-xl sm:text-2xl">📘 Conhecimentos Básicos — TJSP</h2>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Apostilas teóricas estruturadas (.docx/texto), Revisão Estratégica e Exercícios por trilha.</p>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Apostilas teóricas estruturadas (.docx/texto) com grifo em 4 cores, Revisão Estratégica e Exercícios.</p>
           </div>
           <button onclick="BasicosModule.openNewDiscModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold shadow">➕ Nova Disciplina</button>
         </div>
@@ -449,22 +449,25 @@ window.BasicosModule = (() => {
 
     if (activeView.mode === "teoria") {
       const hasTheory = !!(trail.theoryHtml || (trail.theoryRaw && trail.theoryRaw.trim()));
-      const renderedHtml = trail.theoryHtml
+      const marksClass = state.settings.showMarks ? "" : "marks-off";
+      const finalHtml = trail.theoryHtml
         ? trail.theoryHtml
-        : (hasTheory ? TheoryParser.renderNodesToHtml(TheoryParser.extractNodesFromText(trail.theoryRaw)) : "");
+        : (hasTheory ? HighlightEngine.applyToHtml(TheoryParser.renderNodesToHtml(TheoryParser.extractNodesFromText(trail.theoryRaw))) : "");
 
       container.innerHTML = `
         <div class="space-y-4 max-w-4xl mx-auto">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <button onclick="BasicosModule.closeView()" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Voltar às Trilhas</button>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               ${hasTheory ? `
-                <button onclick="BasicosModule.highlightSelection('${trail.id}')" class="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-extrabold">🖍️ Grifar Seleção</button>
-                <button onclick="BasicosModule.clearHighlights('${trail.id}')" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">🧹 Limpar Grifos</button>
+                ${HighlightEngine.renderToolbarHtml("BasicosModule.highlightSelection", `'${trail.id}'`, "BasicosModule.clearHighlights")}
+                <button onclick="BasicosModule.toggleAutoMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">
+                  ${state.settings.showMarks ? "🎨 Auto: ON" : "🎨 Auto: OFF"}
+                </button>
               ` : ""}
-              <button onclick="BasicosModule.openTrailModal('${trail.disciplineId}', '${trail.id}')" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📄 Trocar / Editar Apostila</button>
+              <button onclick="BasicosModule.openTrailModal('${trail.disciplineId}', '${trail.id}')" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📄 Editar Apostila</button>
               <button onclick="BasicosModule.toggleComplete('${trail.id}')" class="px-3 py-1.5 rounded-xl ${bs().progress.completedTrails[trail.id] ? "bg-emerald-600 text-white" : "bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"} text-xs font-extrabold">
-                ${bs().progress.completedTrails[trail.id] ? "✅ Concluída" : "☑️ Marcar Concluída"}
+                ${bs().progress.completedTrails[trail.id] ? "✅ Concluída" : "☑️ Concluir"}
               </button>
             </div>
           </div>
@@ -475,8 +478,8 @@ window.BasicosModule = (() => {
             ${trail.summary ? `<p class="text-xs text-slate-500 mt-1">${UI.esc(trail.summary)}</p>` : ""}
           </div>
 
-          <div id="theoryReaderBody" class="theory-prose bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-7 text-sm sm:text-[15px] text-slate-800 dark:text-slate-100">
-            ${hasTheory ? renderedHtml : `
+          <div id="theoryReaderBody" onclick="BasicosModule.onTheoryClick(event, '${trail.id}')" class="theory-prose ${marksClass} bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-7 text-sm sm:text-[15px] text-slate-800 dark:text-slate-100">
+            ${hasTheory ? finalHtml : `
               <div class="text-center py-8 space-y-3">
                 <div class="text-3xl">📄</div>
                 <div class="font-bold text-sm">Nenhuma apostila enviada para esta trilha ainda.</div>
@@ -616,6 +619,12 @@ window.BasicosModule = (() => {
       App.render();
     },
 
+    toggleAutoMarks() {
+      state.settings.showMarks = !state.settings.showMarks;
+      persistState(false);
+      App.render();
+    },
+
     openNewDiscModal() {
       UI.openModal("➕ Nova Disciplina (Conhecimentos Básicos)", `
         <div class="space-y-3">
@@ -682,7 +691,7 @@ window.BasicosModule = (() => {
       const buildTheoryPayload = (existing) => {
         if (pendingDocxHtml) {
           const nodes = TheoryParser.extractNodesFromHtml(pendingDocxHtml);
-          const html = TheoryParser.renderNodesToHtml(nodes);
+          const html = HighlightEngine.applyToHtml(TheoryParser.renderNodesToHtml(nodes));
           pendingDocxHtml = "";
           return { theoryRaw, theoryNodes: nodes, theoryHtml: html };
         }
@@ -690,7 +699,7 @@ window.BasicosModule = (() => {
           return { theoryRaw, theoryNodes: existing.theoryNodes || [], theoryHtml: existing.theoryHtml };
         }
         const nodes = TheoryParser.extractNodesFromText(theoryRaw);
-        return { theoryRaw, theoryNodes: nodes, theoryHtml: TheoryParser.renderNodesToHtml(nodes) };
+        return { theoryRaw, theoryNodes: nodes, theoryHtml: HighlightEngine.applyToHtml(TheoryParser.renderNodesToHtml(nodes)) };
       };
 
       if (editTrailId) {
@@ -728,39 +737,36 @@ window.BasicosModule = (() => {
       App.render();
     },
 
-    highlightSelection(trailId) {
+    highlightSelection(trailId, color = "yellow") {
       const container = document.getElementById("theoryReaderBody");
-      const sel = window.getSelection();
-      if (!container || !sel || sel.isCollapsed || !sel.rangeCount) {
-        return UI.toast("Selecione um trecho do texto primeiro para grifar.", "warn");
+      const newHtml = HighlightEngine.applyManualHighlight(container, color);
+      if (!newHtml) return;
+      const t = bs().trails.find(x => x.id === trailId);
+      if (t) {
+        t.theoryHtml = newHtml;
+        persistState(true);
+        UI.toast("Trecho grifado e salvo!", "success");
       }
-      const range = sel.getRangeAt(0);
-      if (!container.contains(range.commonAncestorContainer)) {
-        return UI.toast("Selecione um trecho dentro da apostila.", "warn");
-      }
-      try {
-        const mark = document.createElement("mark");
-        mark.className = "user-hl";
-        range.surroundContents(mark);
-        sel.removeAllRanges();
+    },
+
+    onTheoryClick(evt, trailId) {
+      const container = document.getElementById("theoryReaderBody");
+      HighlightEngine.handleHighlightClick(evt, container, (newHtml) => {
         const t = bs().trails.find(x => x.id === trailId);
         if (t) {
-          t.theoryHtml = container.innerHTML;
+          t.theoryHtml = newHtml;
           persistState(true);
-          UI.toast("Trecho grifado e salvo!", "success");
         }
-      } catch {
-        UI.toast("Selecione o trecho dentro de um mesmo parágrafo ou célula.", "warn");
-      }
+      });
     },
 
     clearHighlights(trailId) {
       const t = bs().trails.find(x => x.id === trailId);
       if (!t || !t.theoryNodes?.length) return;
       if (!confirm("Remover todos os grifos manuais desta apostila?")) return;
-      t.theoryHtml = TheoryParser.renderNodesToHtml(t.theoryNodes);
+      t.theoryHtml = HighlightEngine.applyToHtml(TheoryParser.renderNodesToHtml(t.theoryNodes));
       persistState(true);
-      UI.toast("Grifos limpos.", "info");
+      UI.toast("Grifos manuais limpos.", "info");
       App.render();
     },
 

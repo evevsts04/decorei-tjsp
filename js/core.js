@@ -1,17 +1,17 @@
 // =========================================================
 // js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
 // Firebase Auth + IndexedDB + Firestore Fragmentado + Router
-// Integrado com Dashboard, Contador de Prova e Redação VUNESP
+// HighlightEngine (JSON Automático + Grifo Manual 4 Cores)
 // =========================================================
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
 const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
-  authDomain: "decoreitjsp.firebaseapp.com",
-  projectId: "decoreitjsp",
-  storageBucket: "decoreitjsp.firebasestorage.app",
-  messagingSenderId: "488268513679",
-  appId: "1:488268513679:web:d8f564b366b59329b88bfa"
+  apiKey: "COLE_SUA_API_KEY_AQUI",
+  authDomain: "SEU_PROJETO.firebaseapp.com",
+  projectId: "SEU_PROJETO",
+  storageBucket: "SEU_PROJETO.firebasestorage.app",
+  messagingSenderId: "SEU_SENDER_ID",
+  appId: "SEU_APP_ID"
 };
 
 const FIREBASE_CFG_LS_KEY = "decorei_tjsp_firebase_config";
@@ -139,7 +139,8 @@ function createEmptyState() {
       prioritizeHighIncidence: true,
       simulatedDaysOffset: 0,
       examName: "Prova Escrevente TJ-SP",
-      examDate: ""
+      examDate: "",
+      highlightRules: null
     },
     updatedAt: Date.now()
   };
@@ -455,7 +456,7 @@ const CloudSync = {
 };
 
 // =========================================================
-// 6. UTILITÁRIOS COMPARTILHADOS (UI) & AUTENTICAÇÃO (AuthUI)
+// 6. UTILITÁRIOS COMPARTILHADOS (UI)
 // =========================================================
 const UI = {
   esc(str) {
@@ -559,6 +560,216 @@ const UI = {
   }
 };
 
+// =========================================================
+// 6B. MOTOR DE GRIFO AUTOMÁTICO (JSON) + MANUAL (4 CORES)
+// =========================================================
+const DEFAULT_HIGHLIGHT_RULES = {
+  versao: "1.0",
+  banca: "VUNESP",
+  categorias: [
+    {
+      id: "prazo",
+      nome: "Prazos, Números e Quóruns",
+      classeCss: "v-prazo",
+      regexPadroes: [
+        "\\b\\d+(?:[\\.,]\\d+)?\\s*(?:%|por\\s+cento)\\b",
+        "\\b\\d+\\s*(?:dias?\\s+úteis|dias?\\s+corridos|dias?|horas?|minutos?|meses?|mês|anos?)\\b",
+        "\\b\\d+\\s*(?:salários?[-\\s]mínimos?|vezes|folhas?|testemunhas?|jurados?)\\b",
+        "\\b\\d+\\/\\d+\\b"
+      ],
+      termos: ["um terço", "dois terços", "três quintos", "sexta parte", "terça parte", "metade", "maioria absoluta", "maioria simples", "unanimidade"]
+    },
+    {
+      id: "excecao",
+      nome: "Exceções, Vedações e Obrigações",
+      classeCss: "v-exc",
+      regexPadroes: ["\\bressalvad[oa]s?\\b", "\\bvedad[oa]s?\\b", "\\bproibid[oa]s?\\b", "\\bfacultativ[oa]s?\\b"],
+      termos: ["salvo", "exceto", "nunca", "jamais", "somente", "apenas", "exclusivamente", "obrigatoriamente", "independentemente", "sem prejuízo", "sob pena de", "em nenhuma hipótese"]
+    },
+    {
+      id: "competencia",
+      nome: "Competências e Sujeitos",
+      classeCss: "v-comp",
+      regexPadroes: ["\\bCorregedor(?:ia)?\\s+Geral\\s+da\\s+Justiça\\b", "\\bEscrivão(?:\\s+Judicial)?\\b"],
+      termos: ["Supremo Tribunal Federal", "Superior Tribunal de Justiça", "Tribunal de Justiça", "Órgão Especial", "Conselho Superior da Magistratura", "Juiz Corregedor Permanente", "Ministério Público", "Defensoria Pública", "Oficial de Justiça", "Chefe de Secretaria", "Chefe de Gabinete", "Procurador do Estado", "Comitê de Recursos Humanos"]
+    },
+    {
+      id: "conceito",
+      nome: "Conceitos Nucleares",
+      classeCss: "v-conc",
+      regexPadroes: ["\\bdolo(?:sa|so|samente)?\\b", "\\bculp(?:a|oso|osa|osamente)\\b"],
+      termos: ["reclusão", "detenção", "impedimento", "suspeição", "prescrição", "decadência", "trânsito em julgado", "segredo de justiça", "revelia", "efeito suspensivo", "extingue a punibilidade", "inafiançável", "imprescritível", "vitaliciedade", "inamovibilidade", "estabilidade", "reintegração", "disponibilidade", "demissão a bem do serviço público"]
+    }
+  ]
+};
+
+const HighlightEngine = {
+  getRules() {
+    const custom = state.settings?.highlightRules;
+    if (custom && Array.isArray(custom.categorias) && custom.categorias.length) return custom;
+    return DEFAULT_HIGHLIGHT_RULES;
+  },
+
+  escapeRegex(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  },
+
+  buildCategoryRegex(cat) {
+    const parts = [];
+    if (Array.isArray(cat.regexPadroes)) {
+      cat.regexPadroes.forEach(p => { if (p && String(p).trim()) parts.push(`(?:${p})`); });
+    }
+    if (Array.isArray(cat.termos)) {
+      const sorted = [...cat.termos].map(t => String(t).trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+      sorted.forEach(t => parts.push(`\\b${this.escapeRegex(t)}\\b`));
+    }
+    if (!parts.length) return null;
+    try { return new RegExp(`(${parts.join("|")})`, "gi"); } catch { return null; }
+  },
+
+  applyToPlainLine(rawLine) {
+    let html = UI.esc(rawLine);
+    const rules = this.getRules();
+    (rules.categorias || []).forEach(cat => {
+      const re = this.buildCategoryRegex(cat);
+      if (!re) return;
+      const cls = UI.esc(cat.classeCss || "v-prazo");
+      html = html.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => {
+        if (tag) return tag;
+        return text.replace(re, `<span class="${cls}">$1</span>`);
+      });
+    });
+    return html;
+  },
+
+  applyToHtml(htmlStr) {
+    if (!htmlStr) return "";
+    const rules = this.getRules();
+    let out = String(htmlStr);
+    (rules.categorias || []).forEach(cat => {
+      const re = this.buildCategoryRegex(cat);
+      if (!re) return;
+      const cls = UI.esc(cat.classeCss || "v-prazo");
+      out = out.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => {
+        if (tag) return tag;
+        return text.replace(re, `<span class="${cls}">$1</span>`);
+      });
+    });
+    return out;
+  },
+
+  renderToolbarHtml(onApplyFnName, argStr, onClearFnName = "") {
+    return `
+      <div class="inline-flex flex-wrap items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2 py-1 shadow-sm">
+        <span class="text-[10px] font-extrabold text-slate-500 mr-1">🖍️ Grifar:</span>
+        <button onclick="${onApplyFnName}(${argStr}, 'yellow')" title="Amarelo (Regra geral)" class="w-5 h-5 rounded-full bg-yellow-300 border border-yellow-500 hover:scale-110 transition"></button>
+        <button onclick="${onApplyFnName}(${argStr}, 'green')"  title="Verde (Exemplo/Chave)" class="w-5 h-5 rounded-full bg-emerald-300 border border-emerald-500 hover:scale-110 transition"></button>
+        <button onclick="${onApplyFnName}(${argStr}, 'pink')"   title="Rosa (Exceção/Pegadinha)" class="w-5 h-5 rounded-full bg-pink-300 border border-pink-500 hover:scale-110 transition"></button>
+        <button onclick="${onApplyFnName}(${argStr}, 'blue')"   title="Azul (Prazo/Competência)" class="w-5 h-5 rounded-full bg-blue-300 border border-blue-500 hover:scale-110 transition"></button>
+        ${onClearFnName ? `<button onclick="${onClearFnName}(${argStr})" title="Limpar grifos manuais" class="ml-1 px-1.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40">🧹</button>` : ""}
+      </div>
+    `;
+  },
+
+  applyManualHighlight(containerEl, color = "yellow") {
+    const sel = window.getSelection();
+    if (!containerEl || !sel || sel.isCollapsed || !sel.rangeCount) {
+      UI.toast("Selecione um trecho do texto primeiro para grifar.", "warn");
+      return null;
+    }
+    const range = sel.getRangeAt(0);
+    if (!containerEl.contains(range.commonAncestorContainer)) {
+      UI.toast("Selecione um trecho dentro do conteúdo de leitura.", "warn");
+      return null;
+    }
+    try {
+      const mark = document.createElement("mark");
+      mark.className = `user-hl user-hl-${color}`;
+      mark.setAttribute("data-user-hl", color);
+      range.surroundContents(mark);
+      sel.removeAllRanges();
+      return containerEl.innerHTML;
+    } catch {
+      UI.toast("Selecione o trecho dentro de um mesmo parágrafo ou linha.", "warn");
+      return null;
+    }
+  },
+
+  handleHighlightClick(evt, containerEl, onSave) {
+    const mark = evt.target.closest("mark.user-hl");
+    if (!mark || !containerEl.contains(mark)) return;
+    if (!confirm("Remover este grifo?")) return;
+    const parent = mark.parentNode;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    parent.removeChild(mark);
+    parent.normalize();
+    onSave(containerEl.innerHTML);
+    UI.toast("Grifo removido.", "info");
+  },
+
+  openImportModal() {
+    const current = this.getRules();
+    const totalTerms = (current.categorias || []).reduce((s, c) => s + (c.termos?.length || 0) + (c.regexPadroes?.length || 0), 0);
+    UI.openModal("🎨 Banco de Regras de Grifo Automático (JSON)", `
+      <div class="space-y-3">
+        <div class="text-xs text-slate-500">
+          Regras ativas: <b>${(current.categorias || []).length} categorias</b> • <b>${totalTerms} padrões/termos</b>.
+        </div>
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <input type="file" accept=".json,application/json" onchange="HighlightEngine.handleFile(event)" class="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-600 file:text-white file:font-bold" />
+          <div class="flex gap-1.5">
+            <button onclick="HighlightEngine.exportCurrent()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ Exportar Atual</button>
+            <button onclick="HighlightEngine.resetDefault()" class="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 text-xs font-bold">↺ Restaurar Padrão</button>
+          </div>
+        </div>
+        <textarea id="hlJsonTextarea" rows="11" class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs">${UI.esc(JSON.stringify(current, null, 2))}</textarea>
+        <button onclick="HighlightEngine.saveFromModal()" class="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold">✅ Salvar Regras de Grifo</button>
+      </div>
+    `);
+  },
+
+  handleFile(e) {
+    const f = e.target.files?.[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { const el = document.getElementById("hlJsonTextarea"); if (el) el.value = r.result || ""; };
+    r.readAsText(f, "UTF-8");
+  },
+
+  saveFromModal() {
+    const raw = document.getElementById("hlJsonTextarea")?.value.trim();
+    if (!raw) return UI.toast("Cole o JSON de regras.", "warn");
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.categorias) || !parsed.categorias.length) {
+        throw new Error("O JSON deve conter a chave 'categorias' (array).");
+      }
+      state.settings.highlightRules = parsed;
+      persistState(true);
+      UI.closeModal();
+      UI.toast("Regras de grifo automático atualizadas!", "success");
+      App.render();
+    } catch (err) {
+      UI.toast("Erro no JSON: " + err.message, "error");
+    }
+  },
+
+  exportCurrent() {
+    UI.downloadJson(this.getRules(), "regras_grifo_vunesp.json");
+  },
+
+  resetDefault() {
+    if (!confirm("Restaurar as regras padrão de grifo VUNESP?")) return;
+    state.settings.highlightRules = null;
+    persistState(true);
+    UI.closeModal();
+    UI.toast("Regras padrão restauradas.", "info");
+    App.render();
+  }
+};
+
+// =========================================================
+// 6C. AUTENTICAÇÃO (AuthUI)
+// =========================================================
 const AuthUI = {
   mode: "login",
 
@@ -833,6 +1044,16 @@ const App = {
           </div>
           <button onclick="App.toggleHighIncidence()" class="px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${state.settings.prioritizeHighIncidence ? "bg-emerald-600 text-white" : "bg-slate-200 dark:bg-slate-800"}">
             ${state.settings.prioritizeHighIncidence ? "ATIVADO" : "DESATIVADO"}
+          </button>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="font-extrabold text-sm">🎨 Banco de Regras de Grifo Automático (JSON)</div>
+            <div class="text-xs text-slate-500">Importe ou edite os termos de prazos, exceções, competências e conceitos da banca VUNESP.</div>
+          </div>
+          <button onclick="HighlightEngine.openImportModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold">
+            📥 Importar / Editar JSON
           </button>
         </div>
 

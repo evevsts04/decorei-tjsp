@@ -1,6 +1,7 @@
 // =========================================================
 // js/lei-seca.js — Módulo 1: Trilhas da Lei Seca (TJSP)
 // 100% Independente • Conectado ao state.leiSeca
+// Integrado ao HighlightEngine (JSON Automático + 4 Cores Manual)
 // =========================================================
 
 window.LeiSecaModule = (() => {
@@ -65,10 +66,9 @@ window.LeiSecaModule = (() => {
     ]
   };
 
-  // Estado interno de navegação do módulo
-  let subTab = "trilhas"; // trilhas | revisoes | importar | erros
+  let subTab = "trilhas";
   let selectedDisc = null;
-  let importMode = "lei"; // lei | json
+  let importMode = "lei";
   let pendingPreview = null;
   let player = null;
   let timerId = null;
@@ -90,26 +90,9 @@ window.LeiSecaModule = (() => {
     return num ? list.includes(num) : false;
   }
 
-  // 3. Marcação Cirúrgica VUNESP (4 Cores)
+  // 3. Marcação Cirúrgica VUNESP (conectada ao HighlightEngine JSON)
   function applyMarks(line) {
-    let html = UI.esc(line);
-    html = html.replace(
-      /\b(\d+(?:[\.,]\d+)?\s*(?:%|por\s+cento|dias?\s+úteis|dias?\s+corridos|dias?|horas?|meses?|mês|anos?|minutos?|salários?[-\s]mínimos?|vezes|folhas?|testemunhas?|jurados?)|\d+\/\d+|um\s+terço|dois\s+terços|três\s+quintos|sexta\s+parte|terça\s+parte|metade|maioria\s+absoluta|maioria\s+simples|unanimidade)\b/gi,
-      '<span class="v-prazo">$1</span>'
-    );
-    html = html.replace(
-      /\b(salvo|exceto|ressalvad[oa]s?|vedad[oa]s?|proibid[oa]s?|nunca|jamais|somente|apenas|exclusivamente|obrigatoriamente|facultativ[oa]|independentemente|sem\s+prejuízo|sob\s+pena\s+de|em\s+nenhuma\s+hipótese)\b/gi,
-      '<span class="v-exc">$1</span>'
-    );
-    html = html.replace(
-      /\b(Supremo\s+Tribunal\s+Federal|Superior\s+Tribunal\s+de\s+Justiça|Tribunal\s+de\s+Justiça|Órgão\s+Especial|Conselho\s+Superior\s+da\s+Magistratura|Corregedor(?:ia)?\s+Geral\s+da\s+Justiça|Juiz\s+Corregedor\s+Permanente|Ministério\s+Público|Defensoria\s+Pública|Oficial\s+de\s+Justiça|Escrivão(?:\s+Judicial)?|Chefe\s+de\s+Secretaria|Chefe\s+de\s+Gabinete|Procurador\s+do\s+Estado|Comitê\s+de\s+Recursos\s+Humanos)\b/gi,
-      '<span class="v-comp">$1</span>'
-    );
-    html = html.replace(
-      /\b(reclusão|detenção|dolo(?:sa|so|samente)?|culp(?:a|oso|osa|osamente)|impedimento|suspeição|prescrição|decadência|trânsito\s+em\s+julgado|segredo\s+de\s+justiça|revelia|efeito\s+suspensivo|extingue\s+a\s+punibilidade|inafiançável|imprescritível|vitaliciedade|inamovibilidade|estabilidade|reintegração|disponibilidade|demissão\s+a\s+bem\s+do\s+serviço\s+público)\b/gi,
-      '<span class="v-conc">$1</span>'
-    );
-    return html;
+    return HighlightEngine.applyToPlainLine(line);
   }
 
   function renderArticleHtml(rawText) {
@@ -330,7 +313,6 @@ window.LeiSecaModule = (() => {
     persistState(true);
   }
 
-  // 7. Player (Leitura + Quiz com Artigo Completo)
   function stopTimers() {
     if (timerId) { clearInterval(timerId); timerId = null; }
   }
@@ -369,7 +351,6 @@ window.LeiSecaModule = (() => {
 
   function render(container) {
     if (player) return renderPlayer(container);
-
     if (subTab === "trilhas") renderTrilhas(container);
     else if (subTab === "revisoes") renderRevisoes(container);
     else if (subTab === "importar") renderImportar(container);
@@ -455,7 +436,7 @@ window.LeiSecaModule = (() => {
       ${renderSubNav()}
       <div class="mb-4">
         <h2 class="font-black text-xl sm:text-2xl">⚖️ Lei Seca — Edital TJSP</h2>
-        <p class="text-xs text-slate-500">Leitura cirúrgica em 4 cores + treino ativo com questões JSON (até 10/trilha) e SRS ponderado pelos 482 artigos.</p>
+        <p class="text-xs text-slate-500">Leitura cirúrgica automática (JSON) + grifo manual em 4 cores + treino ativo e SRS ponderado pelos 482 artigos.</p>
       </div>
       <div class="resp-grid-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${cards}</div>
     `;
@@ -580,13 +561,19 @@ window.LeiSecaModule = (() => {
       if (!trail) { player = null; return render(container); }
       const qCount = (trail.questions || []).length;
       const marksClass = state.settings.showMarks ? "" : "marks-off";
-      const artsHtml = (trail.articles || []).map(a => `
+
+      const artsHtml = (trail.articles || []).map((a, aIdx) => `
         <article class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
-          <div class="flex justify-between items-center mb-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <span class="font-extrabold text-sm text-brand-700 dark:text-brand-400">${UI.esc(a.num)}</span>
-            ${isHot(trail.disciplineId, a.num) ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">🔥 Alta Incidência</span>' : ""}
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div class="flex items-center gap-2">
+              <span class="font-extrabold text-sm text-brand-700 dark:text-brand-400">${UI.esc(a.num)}</span>
+              ${isHot(trail.disciplineId, a.num) ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">🔥 Alta Incidência</span>' : ""}
+            </div>
+            ${HighlightEngine.renderToolbarHtml("LeiSecaModule.highlightArticle", `'${trail.id}', ${aIdx}`, "LeiSecaModule.clearArticleHighlights")}
           </div>
-          <div class="text-sm sm:text-[15px] ${marksClass}">${renderArticleHtml(a.rawText)}</div>
+          <div id="lsArt_${aIdx}" onclick="LeiSecaModule.onArtClick(event, '${trail.id}', ${aIdx})" class="text-sm sm:text-[15px] ${marksClass}">
+            ${a.customHtml ? a.customHtml : renderArticleHtml(a.rawText)}
+          </div>
           ${a.vunespNote ? `<div class="mt-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-xs font-semibold text-amber-900 dark:text-amber-200">${UI.esc(a.vunespNote)}</div>` : ""}
         </article>
       `).join("");
@@ -597,7 +584,7 @@ window.LeiSecaModule = (() => {
             <button onclick="LeiSecaModule.exitPlayer()" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Voltar</button>
             <div class="flex gap-2">
               <span class="px-3 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950/50 text-brand-700 dark:text-brand-300 text-xs font-black">⏱️ <span id="lsReadTimer">${String(Math.floor(secondsLeft/60)).padStart(2,"0")}:${String(secondsLeft%60).padStart(2,"0")}</span></span>
-              <button onclick="LeiSecaModule.toggleMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">${state.settings.showMarks ? "🎨 ON" : "🎨 OFF"}</button>
+              <button onclick="LeiSecaModule.toggleMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">${state.settings.showMarks ? "🎨 Auto: ON" : "🎨 Auto: OFF"}</button>
             </div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
@@ -845,6 +832,39 @@ window.LeiSecaModule = (() => {
     },
 
     toggleMarks() { state.settings.showMarks = !state.settings.showMarks; persistState(false); App.render(); },
+
+    highlightArticle(trailId, artIdx, color) {
+      const el = document.getElementById(`lsArt_${artIdx}`);
+      const newHtml = HighlightEngine.applyManualHighlight(el, color);
+      if (!newHtml) return;
+      const t = ls().trails.find(x => x.id === trailId);
+      if (t && t.articles[artIdx]) {
+        t.articles[artIdx].customHtml = newHtml;
+        persistState(true);
+        UI.toast("Trecho grifado no artigo!", "success");
+      }
+    },
+
+    onArtClick(evt, trailId, artIdx) {
+      const el = document.getElementById(`lsArt_${artIdx}`);
+      HighlightEngine.handleHighlightClick(evt, el, (newHtml) => {
+        const t = ls().trails.find(x => x.id === trailId);
+        if (t && t.articles[artIdx]) {
+          t.articles[artIdx].customHtml = newHtml;
+          persistState(true);
+        }
+      });
+    },
+
+    clearArticleHighlights(trailId, artIdx) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t || !t.articles[artIdx] || !t.articles[artIdx].customHtml) return;
+      if (!confirm("Remover os grifos manuais deste artigo?")) return;
+      delete t.articles[artIdx].customHtml;
+      persistState(true);
+      UI.toast("Grifos do artigo removidos.", "info");
+      App.render();
+    },
 
     completeReadOnly(trailId) {
       stopTimers();
