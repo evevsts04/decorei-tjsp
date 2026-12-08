@@ -1,10 +1,10 @@
 // =========================================================
 // js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
-// Firebase Auth + IndexedDB + Firestore Fragmentado + Router
-// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas (Individual/Geral)
+// Firebase Auth + IndexedDB + Firestore Fragmentado + Travas Anti-Sobrescrita
+// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas
 // =========================================================
 
-// 1. COLE SUAS CHAVES DO FIREBASE AQUI (PRIORIDADE MÁXIMA)
+// 1. COLE SUAS CHAVES DO FIREBASE AQUI (OBRIGATÓRIO PARA FUNCIONAR NO CELULAR E PC DO TRABALHO)
 const DEFAULT_FIREBASE_CONFIG = {
   apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
   authDomain: "decoreitjsp.firebaseapp.com",
@@ -29,13 +29,22 @@ function isValidFirebaseConfig(cfg) {
   });
 }
 
-function getActiveFirebaseConfig() {
-  if (isValidFirebaseConfig(DEFAULT_FIREBASE_CONFIG)) return DEFAULT_FIREBASE_CONFIG;
+function getFirebaseConfigSource() {
+  if (isValidFirebaseConfig(DEFAULT_FIREBASE_CONFIG)) return "code";
   try {
     const saved = JSON.parse(localStorage.getItem(FIREBASE_CFG_LS_KEY) || "null");
-    if (isValidFirebaseConfig(saved)) return saved;
-  } catch (e) {
+    if (isValidFirebaseConfig(saved)) return "localStorage";
+  } catch {
     localStorage.removeItem(FIREBASE_CFG_LS_KEY);
+  }
+  return "none";
+}
+
+function getActiveFirebaseConfig() {
+  const src = getFirebaseConfigSource();
+  if (src === "code") return DEFAULT_FIREBASE_CONFIG;
+  if (src === "localStorage") {
+    try { return JSON.parse(localStorage.getItem(FIREBASE_CFG_LS_KEY) || "null"); } catch { return null; }
   }
   return null;
 }
@@ -111,27 +120,11 @@ function createEmptyState() {
       trails: [],
       progress: { completedTrails: {}, srs: {} }
     },
-    flashcards: {
-      cards: [],
-      srs: {}
-    },
-    banco: {
-      questions: [],
-      history: {},
-      favorites: {}
-    },
-    simulados: {
-      exams: [],
-      history: []
-    },
-    redacao: {
-      essays: []
-    },
-    global: {
-      xp: 0,
-      streak: 0,
-      lastStudyDate: null
-    },
+    flashcards: { cards: [], srs: {} },
+    banco: { questions: [], history: {}, favorites: {} },
+    simulados: { exams: [], history: [] },
+    redacao: { essays: [] },
+    global: { xp: 0, streak: 0, lastStudyDate: null },
     settings: {
       theme: "light",
       viewMode: "auto",
@@ -214,9 +207,7 @@ const LocalDB = {
           getReq.onerror = () => { idb.close(); resolve(null); };
         };
         req.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
+      } catch { resolve(null); }
     });
   },
 
@@ -288,20 +279,30 @@ const LocalDB = {
 };
 
 let saveTimer = null;
-function persistState(syncCloud = true) {
+function persistState(syncCloud = true, immediateCloud = false) {
   state.updatedAt = Date.now();
   LocalDB.set("main_state_v3", state).catch(console.error);
-  if (syncCloud && currentUser && db) {
+
+  // Trava 1: não envia automaticamente antes do download inicial terminar
+  if (syncCloud && currentUser && db && CloudSync.cloudReady) {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => CloudSync.pushAll(false), 1400);
+    if (immediateCloud) {
+      CloudSync.pushAll(true, false);
+    } else {
+      saveTimer = setTimeout(() => CloudSync.pushAll(false, false), 1400);
+    }
   }
 }
 
 // =========================================================
-// 5. FIRESTORE FRAGMENTADO EM 6 SUBCOLEÇÕES INDEPENDENTES
+// 5. FIRESTORE FRAGMENTADO EM 6 SUBCOLEÇÕES + TRAVAS ANTI-SOBRESCRITA
 // =========================================================
 const CloudSync = {
   busy: false,
+  cloudReady: false,          // Trava 1: só libera push automático após pull inicial
+  lastCloudUpdatedAt: 0,      // Trava 2: última versão confirmada da nuvem
+  lastError: null,
+  lastSyncAt: null,
 
   setBadge(text, ok = false) {
     const desk = document.getElementById("deskSyncBadge");
@@ -310,37 +311,78 @@ const CloudSync = {
     if (dot) dot.className = "w-2 h-2 rounded-full " + (ok ? "bg-emerald-500" : "bg-amber-400");
   },
 
-  async syncCollection(colRef, items) {
-    const snap = await colRef.get();
-    const keepIds = new Set(items.map(i => i.id));
-    const ops = [];
-    snap.forEach(doc => { if (!keepIds.has(doc.id)) ops.push({ type: "delete", ref: doc.ref }); });
-    items.forEach(item => ops.push({ type: "set", ref: colRef.doc(item.id), data: item }));
+  // Remove campos redundantes para evitar estourar o limite de 1MB/doc do Firestore
+  sanitizeBasicTrailForCloud(trail) {
+    const copy = { ...trail };
+    delete copy.theoryNodes;
+    return copy;
+  },
 
-    for (let i = 0; i < ops.length; i += 400) {
+  // Trava 3: Merge seguro — apenas cria/atualiza documentos, nunca apaga em lote
+  async syncCollection(colRef, items, sanitizeFn = null) {
+    if (!items || !items.length) return;
+    for (let i = 0; i < items.length; i += 350) {
       const batch = db.batch();
-      ops.slice(i, i + 400).forEach(op => {
-        if (op.type === "delete") batch.delete(op.ref);
-        else batch.set(op.ref, op.data);
+      items.slice(i, i + 350).forEach(item => {
+        if (!item?.id) return;
+        const payload = sanitizeFn ? sanitizeFn(item) : item;
+        batch.set(colRef.doc(item.id), payload, { merge: true });
       });
       await batch.commit();
     }
   },
 
-  async pushAll(showToast = true) {
-    if (!currentUser || !db || this.busy) return;
+  // Exclusão pontual na nuvem (chame apenas quando o usuário clicar na lixeira)
+  async deleteCloudDoc(collectionName, docId) {
+    if (!currentUser || !db || !docId) return;
+    try {
+      await db.collection("users").doc(currentUser.uid).collection(collectionName).doc(docId).delete();
+    } catch (err) {
+      console.warn(`Aviso ao excluir ${collectionName}/${docId} na nuvem:`, err);
+    }
+  },
+
+  async pushAll(showToast = true, forceOverwrite = false) {
+    if (!currentUser || !db) {
+      if (showToast) UI.toast("Faça login na sua conta para sincronizar na nuvem.", "warn");
+      return false;
+    }
+    if (!forceOverwrite && !this.cloudReady) {
+      if (showToast) UI.toast("Aguardando sincronização inicial com a nuvem...", "info");
+      return false;
+    }
+    if (this.busy) return false;
     this.busy = true;
-    this.setBadge("☁️ Sincronizando...", false);
+    this.lastError = null;
+    this.setBadge("☁️ Verificando...", false);
+
     try {
       const userRef = db.collection("users").doc(currentUser.uid);
+
+      // Trava 2: Checagem de versão (updatedAt) antes de gravar
+      if (!forceOverwrite) {
+        const remoteMeta = await userRef.collection("dados").doc("meta_v3").get();
+        const remoteUpdatedAt = remoteMeta.exists ? Number(remoteMeta.data()?.updatedAt || 0) : 0;
+        if (remoteUpdatedAt > this.lastCloudUpdatedAt && this.lastCloudUpdatedAt > 0) {
+          this.busy = false;
+          this.setBadge("☁️ Atualizando...", false);
+          UI.toast("⚠️ Outro dispositivo salvou dados mais recentes. Baixando atualização...", "warn");
+          await this.pullAll(true);
+          return false;
+        }
+      }
+
+      this.setBadge("☁️ Enviando...", false);
+      const syncStamp = Date.now();
+      state.updatedAt = syncStamp;
 
       await userRef.collection("dados").doc("meta_v3").set({
         leiDisciplines: state.leiSeca.disciplines,
         basicDisciplines: state.basicos.disciplines,
         settings: state.settings,
         global: state.global,
-        updatedAt: state.updatedAt || Date.now()
-      });
+        updatedAt: syncStamp
+      }, { merge: true });
 
       await userRef.collection("dados").doc("progresso_v3").set({
         leiProgress: state.leiSeca.progress,
@@ -349,30 +391,37 @@ const CloudSync = {
         bancoHistory: state.banco.history,
         bancoFavorites: state.banco.favorites,
         simuladosHistory: state.simulados.history,
-        updatedAt: state.updatedAt || Date.now()
-      });
+        updatedAt: syncStamp
+      }, { merge: true });
 
       await this.syncCollection(userRef.collection("trilhas"), state.leiSeca.trails);
-      await this.syncCollection(userRef.collection("trilhas_basicas"), state.basicos.trails);
+      await this.syncCollection(userRef.collection("trilhas_basicas"), state.basicos.trails, this.sanitizeBasicTrailForCloud);
       await this.syncCollection(userRef.collection("flashcards"), state.flashcards.cards);
       await this.syncCollection(userRef.collection("banco_questoes"), state.banco.questions);
       await this.syncCollection(userRef.collection("simulados"), state.simulados.exams);
       await this.syncCollection(userRef.collection("redacoes"), state.redacao.essays);
 
+      this.lastCloudUpdatedAt = syncStamp;
+      this.lastSyncAt = syncStamp;
+      this.cloudReady = true;
       this.setBadge("☁️ Sincronizado", true);
-      if (showToast) UI.toast("Sincronização completa na nuvem!", "success");
+      if (showToast) UI.toast("Sincronização segura concluída!", "success");
+      return true;
     } catch (err) {
       console.error("Erro pushAll:", err);
+      this.lastError = err?.message || String(err);
       this.setBadge("⚠️ Erro na nuvem", false);
-      if (showToast) UI.toast("Erro ao sincronizar: " + (err.message || err), "error");
+      UI.toast("Falha ao enviar para o Firebase: " + this.lastError, "error");
+      return false;
     } finally {
       this.busy = false;
     }
   },
 
-  async pullAll() {
+  async pullAll(showToast = false) {
     if (!currentUser || !db) return;
     this.setBadge("☁️ Baixando...", false);
+    this.lastError = null;
     try {
       const userRef = db.collection("users").doc(currentUser.uid);
       const [metaDoc, progDoc, leiSnap, basSnap, fcSnap, bqSnap, simSnap, redSnap] = await Promise.all([
@@ -394,8 +443,10 @@ const CloudSync = {
       const simExams  = readSnap(simSnap);
       const redItems  = readSnap(redSnap);
 
+      // Se a nuvem estiver totalmente vazia, libera a trava e envia o local
       if (!metaDoc.exists && !leiTrails.length && !basTrails.length && !bqItems.length && !redItems.length) {
-        await this.pushAll(false);
+        this.cloudReady = true;
+        await this.pushAll(false, true);
         return;
       }
 
@@ -405,6 +456,7 @@ const CloudSync = {
         if (md.basicDisciplines?.length) state.basicos.disciplines = md.basicDisciplines;
         if (md.settings) state.settings = { ...state.settings, ...md.settings };
         if (md.global) state.global = { ...state.global, ...md.global };
+        this.lastCloudUpdatedAt = Number(md.updatedAt || Date.now());
       }
 
       if (progDoc.exists) {
@@ -425,17 +477,85 @@ const CloudSync = {
       if (redItems.length)  state.redacao.essays = redItems.sort((a, b) => (b.date || 0) - (a.date || 0));
 
       await LocalDB.set("main_state_v3", state);
+      this.cloudReady = true;
+      this.lastSyncAt = Date.now();
       this.setBadge("☁️ Sincronizado", true);
       App.applySettingsUI();
       App.render();
+      if (showToast) UI.toast("Dados atualizados da nuvem!", "success");
     } catch (err) {
       console.error("Erro pullAll:", err);
+      this.lastError = err?.message || String(err);
       this.setBadge("⚠️ Erro ao baixar", false);
+      UI.toast("Erro ao baixar do Firebase: " + this.lastError, "error");
+    }
+  },
+
+  async openDiagnosticsModal() {
+    const src = getFirebaseConfigSource();
+    const cfg = getActiveFirebaseConfig();
+    const localLeiQ = state.leiSeca.trails.reduce((s, t) => s + (t.questions || []).length, 0);
+    const localBasQ = state.basicos.trails.reduce((s, t) => s + (t.questions || []).length, 0);
+
+    UI.openModal("🔍 Diagnóstico de Sincronização (Firebase)", `
+      <div class="space-y-3 text-xs">
+        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+          <div><b>Origem das chaves:</b> ${src === "code" ? '<span class="text-emerald-600 font-bold">✅ Fixas em js/core.js</span>' : src === "localStorage" ? '<span class="text-amber-600 font-bold">⚠️ Apenas neste navegador (localStorage)</span>' : '<span class="text-rose-600 font-bold">❌ Não configurado</span>'}</div>
+          <div><b>Projeto Firebase:</b> <code>${UI.esc(cfg?.projectId || "—")}</code></div>
+          <div><b>Conta conectada:</b> ${currentUser ? `<span class="text-emerald-600 font-bold">${UI.esc(currentUser.email || currentUser.uid)}</span>` : '<span class="text-rose-600 font-bold">Desconectado (Modo Local)</span>'}</div>
+          <div><b>Proteção anti-sobrescrita:</b> <span class="text-emerald-600 font-bold">✅ Ativa (Trava inicial + updatedAt + Merge)</span></div>
+          ${this.lastError ? `<div class="text-rose-600 font-bold pt-1">Último erro: ${UI.esc(this.lastError)}</div>` : ""}
+        </div>
+        <div id="syncDiagCloudArea" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+          ${currentUser && db ? "⏳ Consultando documentos na nuvem..." : "Faça login para comparar Local vs. Nuvem."}
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="CloudSync.pushAll(true, true)" class="flex-1 py-2 rounded-xl bg-brand-600 text-white font-extrabold">⬆️ Forçar Envio (Local → Nuvem)</button>
+          <button onclick="CloudSync.pullAll(true)" class="flex-1 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-extrabold">⬇️ Baixar da Nuvem</button>
+        </div>
+      </div>
+    `);
+
+    if (!currentUser || !db) return;
+    try {
+      const userRef = db.collection("users").doc(currentUser.uid);
+      const [leiSnap, basSnap, fcSnap, bqSnap, simSnap, redSnap] = await Promise.all([
+        userRef.collection("trilhas").get(),
+        userRef.collection("trilhas_basicas").get(),
+        userRef.collection("flashcards").get(),
+        userRef.collection("banco_questoes").get(),
+        userRef.collection("simulados").get(),
+        userRef.collection("redacoes").get()
+      ]);
+
+      let cloudLeiQ = 0; leiSnap.forEach(d => { cloudLeiQ += (d.data().questions || []).length; });
+      let cloudBasQ = 0; basSnap.forEach(d => { cloudBasQ += (d.data().questions || []).length; });
+
+      const area = document.getElementById("syncDiagCloudArea");
+      if (area) {
+        area.innerHTML = `
+          <div class="font-extrabold mb-2">📊 Comparativo Local (IndexedDB) vs. Nuvem (Firestore)</div>
+          <table class="w-full text-left border-collapse">
+            <thead><tr class="border-b border-slate-200 dark:border-slate-800"><th class="py-1">Módulo</th><th class="py-1">Local</th><th class="py-1">Nuvem</th></tr></thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+              <tr><td class="py-1">Trilhas Lei Seca</td><td>${state.leiSeca.trails.length} (${localLeiQ}q)</td><td><b>${leiSnap.size} (${cloudLeiQ}q)</b></td></tr>
+              <tr><td class="py-1">Trilhas Básicos</td><td>${state.basicos.trails.length} (${localBasQ}q)</td><td><b>${basSnap.size} (${cloudBasQ}q)</b></td></tr>
+              <tr><td class="py-1">Flashcards</td><td>${state.flashcards.cards.length}</td><td><b>${fcSnap.size}</b></td></tr>
+              <tr><td class="py-1">Banco de Questões</td><td>${state.banco.questions.length}</td><td><b>${bqSnap.size}</b></td></tr>
+              <tr><td class="py-1">Simulados</td><td>${state.simulados.exams.length}</td><td><b>${simSnap.size}</b></td></tr>
+              <tr><td class="py-1">Redações</td><td>${state.redacao.essays.length}</td><td><b>${redSnap.size}</b></td></tr>
+            </tbody>
+          </table>
+        `;
+      }
+    } catch (err) {
+      const area = document.getElementById("syncDiagCloudArea");
+      if (area) area.innerHTML = `<div class="text-rose-600 font-bold">❌ Erro ao ler Firestore: ${UI.esc(err.message || err)}</div>`;
     }
   },
 
   async syncNow() {
-    await this.pushAll(true);
+    await this.pushAll(true, false);
   },
 
   async wipeCloud() {
@@ -452,6 +572,7 @@ const CloudSync = {
     }
     await userRef.collection("dados").doc("meta_v3").delete().catch(() => {});
     await userRef.collection("dados").doc("progresso_v3").delete().catch(() => {});
+    this.lastCloudUpdatedAt = 0;
   }
 };
 
@@ -482,7 +603,7 @@ const UI = {
       el.style.opacity = "0";
       el.style.transform = "translateY(-6px)";
       setTimeout(() => el.remove(), 220);
-    }, 3200);
+    }, 3400);
   },
 
   openModal(title, bodyHtml) {
@@ -539,6 +660,16 @@ const UI = {
     this.toast(`Arquivo ${filename} baixado!`, "success");
   },
 
+  async readFilesAsText(fileList) {
+    const files = Array.from(fileList || []);
+    return Promise.all(files.map(f => new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve({ name: f.name, text: r.result || "" });
+      r.onerror = () => reject(new Error(`Erro ao ler ${f.name}`));
+      r.readAsText(f, "UTF-8");
+    })));
+  },
+
   async extractDocxText(file) {
     if (typeof mammoth === "undefined") throw new Error("Biblioteca mammoth.js não carregada.");
     const buffer = await file.arrayBuffer();
@@ -553,10 +684,7 @@ const UI = {
       mammoth.convertToHtml({ arrayBuffer: buffer }),
       mammoth.extractRawText({ arrayBuffer: buffer })
     ]);
-    return {
-      html: htmlRes.value || "",
-      rawText: rawRes.value || ""
-    };
+    return { html: htmlRes.value || "", rawText: rawRes.value || "" };
   }
 };
 
@@ -634,10 +762,7 @@ const HighlightEngine = {
       const re = this.buildCategoryRegex(cat);
       if (!re) return;
       const cls = UI.esc(cat.classeCss || "v-prazo");
-      html = html.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => {
-        if (tag) return tag;
-        return text.replace(re, `<span class="${cls}">$1</span>`);
-      });
+      html = html.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => tag ? tag : text.replace(re, `<span class="${cls}">$1</span>`));
     });
     return html;
   },
@@ -650,10 +775,7 @@ const HighlightEngine = {
       const re = this.buildCategoryRegex(cat);
       if (!re) return;
       const cls = UI.esc(cat.classeCss || "v-prazo");
-      out = out.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => {
-        if (tag) return tag;
-        return text.replace(re, `<span class="${cls}">$1</span>`);
-      });
+      out = out.replace(/(<[^>]+>)|([^<]+)/g, (m, tag, text) => tag ? tag : text.replace(re, `<span class="${cls}">$1</span>`));
     });
     return out;
   },
@@ -712,9 +834,7 @@ const HighlightEngine = {
     const totalTerms = (current.categorias || []).reduce((s, c) => s + (c.termos?.length || 0) + (c.regexPadroes?.length || 0), 0);
     UI.openModal("🎨 Banco de Regras de Grifo Automático (JSON)", `
       <div class="space-y-3">
-        <div class="text-xs text-slate-500">
-          Regras ativas: <b>${(current.categorias || []).length} categorias</b> • <b>${totalTerms} padrões/termos</b>.
-        </div>
+        <div class="text-xs text-slate-500">Regras ativas: <b>${(current.categorias || []).length} categorias</b> • <b>${totalTerms} padrões/termos</b>.</div>
         <div class="flex flex-wrap justify-between items-center gap-2">
           <input type="file" accept=".json,application/json" onchange="HighlightEngine.handleFile(event)" class="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-600 file:text-white file:font-bold" />
           <div class="flex gap-1.5">
@@ -744,23 +864,19 @@ const HighlightEngine = {
         throw new Error("O JSON deve conter a chave 'categorias' (array).");
       }
       state.settings.highlightRules = parsed;
-      persistState(true);
+      persistState(true, true);
       UI.closeModal();
       UI.toast("Regras de grifo automático atualizadas!", "success");
       App.render();
-    } catch (err) {
-      UI.toast("Erro no JSON: " + err.message, "error");
-    }
+    } catch (err) { UI.toast("Erro no JSON: " + err.message, "error"); }
   },
 
-  exportCurrent() {
-    UI.downloadJson(this.getRules(), "regras_grifo_vunesp.json");
-  },
+  exportCurrent() { UI.downloadJson(this.getRules(), "regras_grifo_vunesp.json"); },
 
   resetDefault() {
     if (!confirm("Restaurar as regras padrão de grifo VUNESP?")) return;
     state.settings.highlightRules = null;
-    persistState(true);
+    persistState(true, true);
     UI.closeModal();
     UI.toast("Regras padrão restauradas.", "info");
     App.render();
@@ -794,9 +910,7 @@ const AuthUI = {
     modal.classList.remove("hidden");
   },
 
-  closeModal() {
-    document.getElementById("authModal")?.classList.add("hidden");
-  },
+  closeModal() { document.getElementById("authModal")?.classList.add("hidden"); },
 
   setMode(m) {
     this.mode = m;
@@ -845,14 +959,13 @@ const AuthUI = {
     } catch (err) { this.showError(err); }
   },
 
-  useLocal() {
-    this.closeModal();
-    CloudSync.setBadge("☁️ Modo Local", false);
-  },
+  useLocal() { this.closeModal(); CloudSync.setBadge("☁️ Modo Local", false); },
 
   async logout() {
     if (auth) await auth.signOut().catch(() => {});
     currentUser = null;
+    CloudSync.cloudReady = false;
+    CloudSync.lastCloudUpdatedAt = 0;
     CloudSync.setBadge("☁️ Modo Local", false);
     this.closeModal();
     UI.toast("Sessão encerrada.", "info");
@@ -873,9 +986,11 @@ const App = {
       auth.onAuthStateChanged(async (user) => {
         currentUser = user || null;
         if (currentUser) {
+          CloudSync.cloudReady = false;
           CloudSync.setBadge("☁️ Conectado", true);
-          await CloudSync.pullAll();
+          await CloudSync.pullAll(false);
         } else {
+          CloudSync.cloudReady = false;
           CloudSync.setBadge("☁️ Modo Local", false);
         }
         this.render();
@@ -885,10 +1000,7 @@ const App = {
     }
 
     this.render();
-
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    }
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
   },
 
   goTab(tab) {
@@ -924,22 +1036,9 @@ const App = {
     if (mobToggle) mobToggle.textContent = vm === "mobile" ? "📱" : vm === "pc" ? "💻" : "🖥️";
   },
 
-  toggleTheme() {
-    state.settings.theme = state.settings.theme === "dark" ? "light" : "dark";
-    this.applySettingsUI();
-    persistState(false);
-  },
-
-  setViewMode(mode) {
-    state.settings.viewMode = mode;
-    this.applySettingsUI();
-    persistState(false);
-  },
-
-  cycleViewMode() {
-    const order = ["auto", "mobile", "pc"];
-    this.setViewMode(order[(order.indexOf(state.settings.viewMode || "auto") + 1) % order.length]);
-  },
+  toggleTheme() { state.settings.theme = state.settings.theme === "dark" ? "light" : "dark"; this.applySettingsUI(); persistState(false); },
+  setViewMode(mode) { state.settings.viewMode = mode; this.applySettingsUI(); persistState(false); },
+  cycleViewMode() { const order = ["auto", "mobile", "pc"]; this.setViewMode(order[(order.indexOf(state.settings.viewMode || "auto") + 1) % order.length]); },
 
   updateTopStats() {
     const streak = state.global?.streak || 0;
@@ -949,7 +1048,6 @@ const App = {
 
     const leiDue = window.LeiSecaModule?.getDueCount ? LeiSecaModule.getDueCount() : 0;
     const fcDue  = window.FlashcardsModule?.getDueCount ? FlashcardsModule.getDueCount() : 0;
-
     [["badgeLeiRevDesk", leiDue], ["badgeLeiRevMob", leiDue], ["badgeFcDesk", fcDue], ["badgeFcMob", fcDue]].forEach(([id, val]) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -988,14 +1086,10 @@ const App = {
     if (this.tab === "redacao" && window.RedacaoModule) return RedacaoModule.render(container);
     if (this.tab === "ajustes") return this.renderAjustes(container);
 
-    container.innerHTML = `<div class="p-8 text-center text-sm text-slate-500">Módulo <b>${UI.esc(this.tab)}</b> ainda não carregado. Verifique os arquivos na pasta <code>js/</code>.</div>`;
+    container.innerHTML = `<div class="p-8 text-center text-sm text-slate-500">Módulo <b>${UI.esc(this.tab)}</b> ainda não carregado.</div>`;
   },
 
-  toggleHighIncidence() {
-    state.settings.prioritizeHighIncidence = !state.settings.prioritizeHighIncidence;
-    persistState(true);
-    this.render();
-  },
+  toggleHighIncidence() { state.settings.prioritizeHighIncidence = !state.settings.prioritizeHighIncidence; persistState(true); this.render(); },
 
   saveFirebaseConfigFromUI() {
     const raw = document.getElementById("fbConfigTextarea")?.value.trim();
@@ -1004,18 +1098,13 @@ const App = {
       const parsed = JSON.parse(raw);
       if (!isValidFirebaseConfig(parsed)) throw new Error("Campos obrigatórios ausentes.");
       localStorage.setItem(FIREBASE_CFG_LS_KEY, JSON.stringify(parsed));
-      UI.toast("Configuração salva! Recarregando...", "success");
-      setTimeout(() => location.reload(), 800);
+      UI.toast("Salvo neste navegador! Para funcionar no celular/trabalho, cole também em js/core.js.", "success");
+      setTimeout(() => location.reload(), 1000);
     } catch (err) { UI.toast("JSON inválido: " + (err.message || err), "error"); }
   },
 
-  exportBackup() {
-    UI.downloadJson(state, `decorei_tjsp_backup_${UI.todayKey()}.json`);
-  },
+  exportBackup() { UI.downloadJson(state, `decorei_tjsp_backup_${UI.todayKey()}.json`); },
 
-  // ---------------------------------------------------------
-  // EXPORTADOR DE MAPA DAS TRILHAS (COMPLETO OU POR DISCIPLINA)
-  // ---------------------------------------------------------
   buildTrailsMap(filterKey = "all") {
     const [scope, targetId] = filterKey === "all" ? ["all", null] : filterKey.split(":");
 
@@ -1059,21 +1148,13 @@ const App = {
           .filter(d => d.totalTrilhas > 0)
       : [];
 
-    return {
-      geradoEm: UI.todayKey(),
-      plataforma: "Decorei TJSP",
-      filtro: filterKey,
-      leiSeca,
-      basicos
-    };
+    return { geradoEm: UI.todayKey(), plataforma: "Decorei TJSP", filtro: filterKey, leiSeca, basicos };
   },
 
   exportTrailsMapJson() {
     const filterKey = document.getElementById("mapDiscFilter")?.value || "all";
     const map = this.buildTrailsMap(filterKey);
-    if (!map.leiSeca.length && !map.basicos.length) {
-      return UI.toast("Nenhuma trilha cadastrada neste filtro.", "warn");
-    }
+    if (!map.leiSeca.length && !map.basicos.length) return UI.toast("Nenhuma trilha cadastrada neste filtro.", "warn");
     const suffix = filterKey === "all" ? "completo" : filterKey.split(":")[1];
     UI.downloadJson(map, `mapa_trilhas_${suffix}_${UI.todayKey()}.json`);
   },
@@ -1081,9 +1162,7 @@ const App = {
   copyTrailsMapForAI() {
     const filterKey = document.getElementById("mapDiscFilter")?.value || "all";
     const map = this.buildTrailsMap(filterKey);
-    if (!map.leiSeca.length && !map.basicos.length) {
-      return UI.toast("Nenhuma trilha cadastrada neste filtro.", "warn");
-    }
+    if (!map.leiSeca.length && !map.basicos.length) return UI.toast("Nenhuma trilha cadastrada neste filtro.", "warn");
     const label = filterKey === "all" ? "COMPLETO" : filterKey.split(":")[1].toUpperCase();
     const lines = [`=== MAPA DE TRILHAS — DECOREI TJSP (${label}) ===`, ""];
 
@@ -1091,23 +1170,17 @@ const App = {
       lines.push("## LEI SECA");
       map.leiSeca.forEach(d => {
         lines.push(`\n[${d.disciplineId}] ${d.name}`);
-        d.trilhas.forEach(t => {
-          lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Artigos: ${t.artigos.join(", ")} | Questões: ${t.qtdQuestoesAtual}/10`);
-        });
+        d.trilhas.forEach(t => lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Artigos: ${t.artigos.join(", ")} | Questões: ${t.qtdQuestoesAtual}/10`));
       });
       lines.push("");
     }
-
     if (map.basicos.length) {
       lines.push("## CONHECIMENTOS BÁSICOS");
       map.basicos.forEach(d => {
         lines.push(`\n[${d.disciplineId}] ${d.name}`);
-        d.trilhas.forEach(t => {
-          lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Rev: ${t.qtdRevisaoAtual} | Questões: ${t.qtdQuestoesAtual}/15`);
-        });
+        d.trilhas.forEach(t => lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Rev: ${t.qtdRevisaoAtual} | Questões: ${t.qtdQuestoesAtual}/15`));
       });
     }
-
     UI.copyText(lines.join("\n"), "Mapa copiado para colar na IA!");
   },
 
@@ -1120,7 +1193,7 @@ const App = {
         const parsed = JSON.parse(reader.result);
         state = LocalDB.normalizeState(parsed);
         await LocalDB.set("main_state_v3", state);
-        if (currentUser && db) await CloudSync.pushAll(false);
+        if (currentUser && db) await CloudSync.pushAll(true, true);
         this.applySettingsUI();
         this.render();
         UI.toast("Backup restaurado com sucesso!", "success");
@@ -1130,13 +1203,11 @@ const App = {
   },
 
   renderAjustes(container) {
-    const hasFb = !!getActiveFirebaseConfig();
-
+    const cfgSrc = getFirebaseConfigSource();
     const leiMapOpts = (state.leiSeca?.disciplines || []).map(d => {
       const cnt = (state.leiSeca?.trails || []).filter(t => t.disciplineId === d.id).length;
       return `<option value="lei:${d.id}">${UI.esc(d.short)} — ${UI.esc(d.name)} (${cnt} trilha${cnt === 1 ? "" : "s"})</option>`;
     }).join("");
-
     const basMapOpts = (state.basicos?.disciplines || []).map(d => {
       const cnt = (state.basicos?.trails || []).filter(t => t.disciplineId === d.id).length;
       return `<option value="bas:${d.id}">${UI.esc(d.short)} — ${UI.esc(d.name)} (${cnt} trilha${cnt === 1 ? "" : "s"})</option>`;
@@ -1145,6 +1216,26 @@ const App = {
     container.innerHTML = `
       <div class="space-y-4 max-w-2xl">
         <h2 class="font-black text-xl sm:text-2xl">⚙️ Ajustes & Sincronização</h2>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="font-extrabold text-sm">☁️ Firebase & Sincronização Segura (Anti-Sobrescrita)</div>
+            <span class="text-xs font-bold ${cfgSrc === "code" ? "text-emerald-600" : cfgSrc === "localStorage" ? "text-amber-600" : "text-rose-600"}">
+              ${cfgSrc === "code" ? "✅ Fixo em js/core.js" : cfgSrc === "localStorage" ? "⚠️ Só neste navegador" : "❌ Não configurado"}
+            </span>
+          </div>
+          ${cfgSrc === "localStorage" ? `<div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-800 dark:text-amber-200">⚠️ Suas chaves estão salvas apenas neste navegador. Para sincronizar no celular e no PC do trabalho, cole-as em <code>DEFAULT_FIREBASE_CONFIG</code> no arquivo <code>js/core.js</code> e publique na Vercel.</div>` : ""}
+          <div class="flex flex-wrap gap-2">
+            <button onclick="AuthUI.openModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold">🔐 Gerenciar Conta</button>
+            <button onclick="CloudSync.openDiagnosticsModal()" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">🔍 Diagnóstico Local vs. Nuvem</button>
+            ${currentUser ? `<button onclick="CloudSync.syncNow()" class="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">🔄 Sincronizar Agora</button>` : ""}
+          </div>
+          <details class="pt-1">
+            <summary class="text-xs font-bold cursor-pointer text-slate-500">Colar firebaseConfig em JSON (temporário neste navegador)</summary>
+            <textarea id="fbConfigTextarea" rows="4" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}' class="mt-2 w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+            <button onclick="App.saveFirebaseConfigFromUI()" class="mt-2 px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold">Salvar Configuração</button>
+          </details>
+        </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
           <div>
@@ -1161,9 +1252,7 @@ const App = {
             <div class="font-extrabold text-sm">🎨 Banco de Regras de Grifo Automático (JSON)</div>
             <div class="text-xs text-slate-500">Importe ou edite os termos de prazos, exceções, competências e conceitos da banca VUNESP.</div>
           </div>
-          <button onclick="HighlightEngine.openImportModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold">
-            📥 Importar / Editar JSON
-          </button>
+          <button onclick="HighlightEngine.openImportModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold">📥 Importar / Editar JSON</button>
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
@@ -1180,22 +1269,6 @@ const App = {
             <button onclick="App.copyTrailsMapForAI()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">📋 Copiar Mapa p/ IA</button>
             <button onclick="App.exportTrailsMapJson()" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-extrabold hover:bg-slate-100 dark:hover:bg-slate-800">⬇️ Baixar Mapa (.json)</button>
           </div>
-        </div>
-
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-          <div class="flex items-center justify-between">
-            <div class="font-extrabold text-sm">☁️ Firebase & 6 Subcoleções Independentes</div>
-            <span class="text-xs font-bold ${hasFb ? "text-emerald-600" : "text-amber-600"}">${hasFb ? "Configurado" : "Não configurado"}</span>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <button onclick="AuthUI.openModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold">🔐 Gerenciar Conta</button>
-            ${currentUser ? `<button onclick="CloudSync.syncNow()" class="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">🔄 Sincronizar Agora</button>` : ""}
-          </div>
-          <details class="pt-1">
-            <summary class="text-xs font-bold cursor-pointer text-slate-500">Colar firebaseConfig em JSON (opcional)</summary>
-            <textarea id="fbConfigTextarea" rows="4" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}' class="mt-2 w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
-            <button onclick="App.saveFirebaseConfigFromUI()" class="mt-2 px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold">Salvar Configuração</button>
-          </details>
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
@@ -1218,14 +1291,8 @@ const App = {
     `;
   },
 
-  openDangerModal() {
-    document.getElementById("dangerConfirmInput").value = "";
-    document.getElementById("dangerModal").classList.remove("hidden");
-  },
-
-  closeDangerModal() {
-    document.getElementById("dangerModal")?.classList.add("hidden");
-  },
+  openDangerModal() { document.getElementById("dangerConfirmInput").value = ""; document.getElementById("dangerModal").classList.remove("hidden"); },
+  closeDangerModal() { document.getElementById("dangerModal")?.classList.add("hidden"); },
 
   async confirmWipeAll() {
     const val = document.getElementById("dangerConfirmInput").value.trim().toUpperCase();
@@ -1238,9 +1305,7 @@ const App = {
       this.closeDangerModal();
       UI.toast("Plataforma zerada com sucesso!", "success");
       this.render();
-    } catch (err) {
-      UI.toast("Erro ao zerar: " + (err.message || err), "error");
-    }
+    } catch (err) { UI.toast("Erro ao zerar: " + (err.message || err), "error"); }
   }
 };
 

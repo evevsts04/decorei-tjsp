@@ -1,7 +1,7 @@
 // =========================================================
 // js/lei-seca.js — Módulo 1: Trilhas da Lei Seca (TJSP)
 // 100% Independente • Conectado ao state.leiSeca
-// Integrado ao HighlightEngine (JSON Automático + 4 Cores Manual)
+// HighlightEngine + Importação em Lote Multi-Arquivo + Sync Imediato
 // =========================================================
 
 window.LeiSecaModule = (() => {
@@ -26,12 +26,12 @@ window.LeiSecaModule = (() => {
     res963: ["1","2","4","5","8","9","10","11","14","15","16","18","19","20","21","24","25","26","28","31","32","33","34","35","37","38","40","41"]
   };
 
-  // 2. Modelo JSON Padrão VUNESP (Lacuna + Alternativas A–E)
   const JSON_TEMPLATE = {
     modelo: "Lei Seca TJSP — Padrão VUNESP (até 10 questões por trilha)",
     questoes: [
       {
         disciplineId: "cp",
+        trailId: "",
         artigoRef: "Art. 312",
         tipo: "cloze",
         enunciado: "Art. 312, § 3º — No caso do peculato culposo, a reparação do dano, se precede à [ 1. ______ ], extingue a punibilidade; se lhe é posterior, reduz de [ 2. ______ ] a pena imposta.",
@@ -46,22 +46,6 @@ window.LeiSecaModule = (() => {
         gabaritoLacunas: ["1. sentença irrecorrível", "2. metade"],
         correcao: "Gabarito: A (1. sentença irrecorrível | 2. metade).",
         justificativa: "Literalidade do art. 312, § 3º, do Código Penal. Só se aplica ao peculato culposo."
-      },
-      {
-        disciplineId: "estatuto",
-        artigoRef: "Art. 254",
-        tipo: "multiple_choice",
-        enunciado: "(Padrão VUNESP — Escrevente TJSP) Nos termos da Lei Estadual nº 10.261/1968, a pena de suspensão:",
-        opcoes: [
-          "não excederá de 60 dias e não admite conversão em multa.",
-          "não excederá de 90 dias, podendo ser convertida em multa na base de 50% por dia de vencimento ou remuneração, ficando o funcionário obrigado a permanecer em serviço.",
-          "não excederá de 90 dias, podendo ser convertida em multa na base de 30% por dia de vencimento.",
-          "preserva todas as vantagens e direitos decorrentes do exercício do cargo.",
-          "é aplicada apenas em casos de inassiduidade."
-        ],
-        respostaCorreta: "B",
-        correcao: "Gabarito: B (Art. 254, caput e § 2º, da Lei nº 10.261/1968).",
-        justificativa: "A suspensão tem teto de 90 dias, retira vantagens (§ 1º) e pode ser convertida em multa de 50% por dia com o servidor permanecendo em serviço (§ 2º)."
       }
     ]
   };
@@ -70,6 +54,7 @@ window.LeiSecaModule = (() => {
   let selectedDisc = null;
   let importMode = "lei";
   let pendingPreview = null;
+  let lastBatchReport = null;
   let player = null;
   let timerId = null;
   let secondsLeft = 0;
@@ -90,7 +75,6 @@ window.LeiSecaModule = (() => {
     return num ? list.includes(num) : false;
   }
 
-  // 3. Marcação Cirúrgica VUNESP (conectada ao HighlightEngine JSON)
   function applyMarks(line) {
     return HighlightEngine.applyToPlainLine(line);
   }
@@ -109,7 +93,7 @@ window.LeiSecaModule = (() => {
     }).join("");
   }
 
-  // 4. Parser de Lei Seca (.docx / texto)
+  // Parser de Lei Seca (.docx / texto)
   function parseLawText(rawText, disciplineId, splitMaxSix = true) {
     const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n").map(l => l.trim()).filter(Boolean);
     const hierarchy = { livro: "", titulo: "", capitulo: "", secao: "", subsecao: "" };
@@ -188,7 +172,9 @@ window.LeiSecaModule = (() => {
     return { trails, totalDetected, mappedArticles, highIncidenceCount, disciplineId };
   }
 
-  // 5. Importador JSON (por trilha ou em lote — máx. 10 por trilha)
+  // =========================================================
+  // IMPORTADOR EM LOTE MULTI-ARQUIVO + ROTEAMENTO INTELIGENTE
+  // =========================================================
   function normalizeQuestion(raw, fallbackTrail) {
     const enunciado = String(raw.enunciado || raw.question || raw.texto || "").trim();
     const opcoes = (raw.opcoes || raw.options || raw.alternativas || []).map(o => String(o).trim()).filter(Boolean);
@@ -221,55 +207,119 @@ window.LeiSecaModule = (() => {
     };
   }
 
-  function importJsonBatch(rawText, defaultDisc = "", targetTrailId = "", mode = "append") {
-    const parsed = JSON.parse(rawText);
-    const list = Array.isArray(parsed) ? parsed : (parsed.questoes || parsed.questions || []);
-    if (!list.length) throw new Error("Nenhuma questão encontrada no JSON.");
+  function extractFlatQuestions(parsed) {
+    // Suporta: [ ... ], { questoes: [...] }, ou { trilhas: [ { trailId, disciplineId, order, title, questoes: [...] } ] }
+    if (Array.isArray(parsed)) return parsed;
+    if (Array.isArray(parsed.questoes)) return parsed.questoes;
+    if (Array.isArray(parsed.questions)) return parsed.questions;
+    if (Array.isArray(parsed.trilhas)) {
+      const flat = [];
+      parsed.trilhas.forEach(tr => {
+        const qs = tr.questoes || tr.questions || [];
+        qs.forEach(q => flat.push({
+          ...q,
+          trailId: q.trailId || tr.trailId || tr.id || "",
+          disciplineId: q.disciplineId || tr.disciplineId || parsed.disciplineId || "",
+          trilhaNumero: q.trilhaNumero ?? tr.order ?? tr.trilhaNumero ?? null,
+          tituloTrilha: q.tituloTrilha || tr.title || tr.titulo || ""
+        }));
+      });
+      return flat;
+    }
+    return [];
+  }
 
-    let totalAdded = 0, totalSkippedLimit = 0, totalUnmatched = 0;
+  function findTargetTrail(raw, defaultDisc) {
+    // 1. trailId exato
+    if (raw.trailId) {
+      const byId = ls().trails.find(t => t.id === raw.trailId);
+      if (byId) return byId;
+    }
+    const disc = String(raw.disciplineId || defaultDisc || "").trim();
+    const orderNum = Number(raw.trilhaNumero ?? raw.order ?? 0);
+    const titleHint = String(raw.tituloTrilha || raw.trailTitle || "").trim().toLowerCase();
+    const artNum = normalizeArtNum(raw.artigoRef || raw.artigo || raw.enunciado);
+
+    // 2. disciplineId + número da trilha (order)
+    if (disc && orderNum > 0) {
+      const byOrder = ls().trails.find(t => t.disciplineId === disc && Number(t.order) === orderNum);
+      if (byOrder) return byOrder;
+    }
+    // 3. disciplineId + artigoRef
+    if (disc && artNum) {
+      const byDiscArt = ls().trails.find(t => t.disciplineId === disc && (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
+      if (byDiscArt) return byDiscArt;
+    }
+    // 4. disciplineId + título parcial
+    if (disc && titleHint) {
+      const byTitle = ls().trails.find(t => t.disciplineId === disc && t.title.toLowerCase().includes(titleHint));
+      if (byTitle) return byTitle;
+    }
+    // 5. artigoRef em qualquer disciplina
+    if (artNum) {
+      const byArt = ls().trails.find(t => (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
+      if (byArt) return byArt;
+    }
+    return null;
+  }
+
+  function importJsonPayloads(rawTextList, defaultDisc = "", targetTrailId = "", mode = "append") {
+    let totalAdded = 0, totalSkippedDup = 0, totalSkippedLimit = 0, totalUnmatched = 0, filesProcessed = 0;
     const touched = new Set();
+    const errors = [];
 
-    const applyToTrail = (trail, items) => {
+    const grouped = new Map();
+
+    rawTextList.forEach(({ name, text }) => {
+      try {
+        const parsed = JSON.parse(text);
+        const list = extractFlatQuestions(parsed);
+        if (!list.length) throw new Error("Nenhuma questão encontrada.");
+        filesProcessed++;
+
+        if (targetTrailId) {
+          const t = ls().trails.find(x => x.id === targetTrailId);
+          if (!t) throw new Error("Trilha selecionada não encontrada.");
+          if (!grouped.has(t.id)) grouped.set(t.id, { trail: t, items: [] });
+          grouped.get(t.id).items.push(...list);
+        } else {
+          list.forEach(raw => {
+            const trail = findTargetTrail(raw, defaultDisc);
+            if (!trail) { totalUnmatched++; return; }
+            if (!grouped.has(trail.id)) grouped.set(trail.id, { trail, items: [] });
+            grouped.get(trail.id).items.push(raw);
+          });
+        }
+      } catch (err) {
+        errors.push(`${name || "JSON"}: ${err.message}`);
+      }
+    });
+
+    grouped.forEach(({ trail, items }) => {
       const base = mode === "replace" ? [] : [...(trail.questions || [])];
       const keys = new Set(base.map(q => q.enunciado.toLowerCase().trim()));
       for (const raw of items) {
         if (base.length >= MAX_Q_PER_TRAIL) { totalSkippedLimit++; continue; }
-        const q = normalizeQuestion(raw, trail);
-        const k = q.enunciado.toLowerCase().trim();
-        if (keys.has(k)) continue;
-        keys.add(k);
-        base.push(q);
-        totalAdded++;
+        try {
+          const q = normalizeQuestion(raw, trail);
+          const k = q.enunciado.toLowerCase().trim();
+          if (keys.has(k)) { totalSkippedDup++; continue; }
+          keys.add(k);
+          base.push(q);
+          totalAdded++;
+        } catch (err) {
+          errors.push(`Questão inválida: ${err.message}`);
+        }
       }
       trail.questions = base;
       touched.add(trail.id);
-    };
+    });
 
-    if (targetTrailId) {
-      const t = ls().trails.find(x => x.id === targetTrailId);
-      if (!t) throw new Error("Trilha não encontrada.");
-      applyToTrail(t, list);
-    } else {
-      const grouped = new Map();
-      for (const raw of list) {
-        let trail = raw.trailId ? ls().trails.find(t => t.id === raw.trailId) : null;
-        const disc = raw.disciplineId || defaultDisc;
-        const artNum = normalizeArtNum(raw.artigoRef || raw.artigo || raw.enunciado);
-        if (!trail && disc && artNum) trail = ls().trails.find(t => t.disciplineId === disc && (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
-        if (!trail && artNum) trail = ls().trails.find(t => (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
-        if (!trail && disc) trail = ls().trails.find(t => t.disciplineId === disc);
-        if (!trail) { totalUnmatched++; continue; }
-        if (!grouped.has(trail.id)) grouped.set(trail.id, { trail, items: [] });
-        grouped.get(trail.id).items.push(raw);
-      }
-      grouped.forEach(({ trail, items }) => applyToTrail(trail, items));
-    }
-
-    persistState(true);
-    return { totalAdded, totalSkippedLimit, totalUnmatched, trailsCount: touched.size };
+    if (totalAdded > 0) persistState(true, true);
+    return { filesProcessed, totalAdded, totalSkippedDup, totalSkippedLimit, totalUnmatched, trailsCount: touched.size, errors };
   }
 
-  // 6. Motor SRS Ponderado pelos 482 Artigos
+  // Motor SRS Ponderado pelos 482 Artigos
   function getAllQuestions() {
     const out = [];
     ls().trails.forEach(t => (t.questions || []).forEach(q => out.push({ ...q, trailId: q.trailId || t.id, disciplineId: q.disciplineId || t.disciplineId })));
@@ -341,7 +391,7 @@ window.LeiSecaModule = (() => {
         <div class="flex flex-wrap gap-1.5">
           ${btn("trilhas", "🗺️ Trilhas")}
           ${btn("revisoes", `🧠 Revisões SRS (${due})`)}
-          ${btn("importar", "📥 Importar .docx / JSON")}
+          ${btn("importar", "📥 Importar .docx / Lote JSON")}
           ${btn("erros", `📕 Erros (${errs})`)}
         </div>
         <button onclick="LeiSecaModule.openNewDiscModal()" class="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-extrabold">➕ Nova Lei</button>
@@ -392,12 +442,15 @@ window.LeiSecaModule = (() => {
             </div>
           </div>
         `;
-      }).join("") : `<div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">Nenhuma trilha importada para ${UI.esc(disc.short)}. Use a aba <b>Importar .docx / JSON</b>.</div>`;
+      }).join("") : `<div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">Nenhuma trilha importada para ${UI.esc(disc.short)}. Use a aba <b>Importar .docx / Lote JSON</b>.</div>`;
 
       container.innerHTML = `
         ${renderSubNav()}
         <div class="space-y-4">
-          <button onclick="LeiSecaModule.selectDisc(null)" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Todas as Leis</button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button onclick="LeiSecaModule.selectDisc(null)" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Todas as Leis</button>
+            <button onclick="LeiSecaModule.goBatchImport()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow">📦 Importar Lote JSON</button>
+          </div>
           <h2 class="font-black text-xl">${UI.esc(disc.name)}</h2>
           <div class="space-y-3">${listHtml}</div>
         </div>
@@ -471,9 +524,21 @@ window.LeiSecaModule = (() => {
   }
 
   function renderImportar(container) {
-    const discOpts = ls().disciplines.map(d => `<option value="${d.id}">${UI.esc(d.short)} — ${UI.esc(d.name)}</option>`).join("");
-    const trailOpts = `<option value="">Automático (cruzar disciplineId + artigoRef)</option>` +
-      ls().trails.map(t => `<option value="${t.id}">[${UI.esc(getDisc(t.disciplineId).short)}] ${UI.esc(t.title)} (${(t.questions || []).length}/${MAX_Q_PER_TRAIL})</option>`).join("");
+    const discOpts = ls().disciplines.map(d => `<option value="${d.id}" ${selectedDisc === d.id ? "selected" : ""}>${UI.esc(d.short)} — ${UI.esc(d.name)}</option>`).join("");
+    const trailOpts = `<option value="">Automático (trailId, artigoRef ou nº da trilha)</option>` +
+      ls().trails.map(t => `<option value="${t.id}">[${UI.esc(getDisc(t.disciplineId).short)}] #${t.order} ${UI.esc(t.title)} (${(t.questions || []).length}/${MAX_Q_PER_TRAIL})</option>`).join("");
+
+    const reportHtml = lastBatchReport ? `
+      <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs space-y-1">
+        <div class="font-extrabold text-emerald-800 dark:text-emerald-200">
+          ✅ Lote concluído: <b>${lastBatchReport.totalAdded}</b> questão(ões) adicionada(s) em <b>${lastBatchReport.trailsCount}</b> trilha(s) (${lastBatchReport.filesProcessed} arquivo(s)).
+        </div>
+        <div class="text-slate-600 dark:text-slate-300">
+          Duplicadas ignoradas: <b>${lastBatchReport.totalSkippedDup}</b> • Limite (${MAX_Q_PER_TRAIL}/trilha): <b>${lastBatchReport.totalSkippedLimit}</b> • Não vinculadas: <b class="${lastBatchReport.totalUnmatched ? "text-rose-600" : ""}">${lastBatchReport.totalUnmatched}</b>
+        </div>
+        ${lastBatchReport.errors?.length ? `<div class="text-rose-600 font-bold">Avisos: ${UI.esc(lastBatchReport.errors.slice(0, 3).join(" | "))}</div>` : ""}
+      </div>
+    ` : "";
 
     const body = importMode === "lei" ? `
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
@@ -495,14 +560,14 @@ window.LeiSecaModule = (() => {
             <div class="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
               📊 ${pendingPreview.trails.length} trilha(s) • ${pendingPreview.mappedArticles}/${pendingPreview.totalDetected || pendingPreview.mappedArticles} artigos • 🔥 ${pendingPreview.highIncidenceCount} Alta Incidência
             </div>
-            <button onclick="LeiSecaModule.confirmLaw()" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">✅ Salvar Trilhas</button>
+            <button onclick="LeiSecaModule.confirmLaw()" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">✅ Salvar Trilhas e Sincronizar</button>
           </div>
         ` : ""}
       </div>
     ` : `
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
         <div class="flex flex-wrap justify-between gap-2">
-          <div class="text-xs font-extrabold">🧩 Importar Questões JSON (Lacuna / VUNESP • até ${MAX_Q_PER_TRAIL}/trilha)</div>
+          <div class="text-xs font-extrabold">📦 Importação em Lote Multi-Arquivo (até ${MAX_Q_PER_TRAIL}/trilha)</div>
           <div class="flex gap-1.5">
             <button onclick="LeiSecaModule.copyTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
             <button onclick="LeiSecaModule.downloadTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
@@ -516,9 +581,13 @@ window.LeiSecaModule = (() => {
             <option value="replace">Substituir</option>
           </select>
         </div>
-        <input type="file" accept=".json" onchange="LeiSecaModule.handleJsonFile(event,'lsJsonText')" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:font-bold" />
-        <textarea id="lsJsonText" rows="9" placeholder='Cole aqui o JSON...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
-        <button onclick="LeiSecaModule.runBatchJson()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">✅ Importar Questões JSON</button>
+        <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 space-y-2">
+          <label class="block text-xs font-extrabold text-indigo-900 dark:text-indigo-200">⚡ Selecionar vários arquivos .json de uma vez (importação direta):</label>
+          <input type="file" accept=".json,application/json" multiple onchange="LeiSecaModule.handleMultiJsonFiles(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:font-bold" />
+        </div>
+        ${reportHtml}
+        <textarea id="lsJsonText" rows="8" placeholder='Ou cole aqui um JSON grande (lista plana ou agrupado por trilhas)...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+        <button onclick="LeiSecaModule.runBatchJson()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✅ Importar JSON Colado e Sincronizar</button>
       </div>
     `;
 
@@ -526,7 +595,7 @@ window.LeiSecaModule = (() => {
       ${renderSubNav()}
       <div class="flex gap-2 bg-slate-200/70 dark:bg-slate-900 p-1 rounded-2xl max-w-md text-xs font-extrabold mb-4">
         <button onclick="LeiSecaModule.setImportMode('lei')" class="flex-1 py-2 rounded-xl ${importMode === "lei" ? "bg-white dark:bg-slate-800 shadow text-brand-600" : "text-slate-500"}">📄 Lei Seca (.docx)</button>
-        <button onclick="LeiSecaModule.setImportMode('json')" class="flex-1 py-2 rounded-xl ${importMode === "json" ? "bg-white dark:bg-slate-800 shadow text-indigo-600" : "text-slate-500"}">🧩 Questões JSON</button>
+        <button onclick="LeiSecaModule.setImportMode('json')" class="flex-1 py-2 rounded-xl ${importMode === "json" ? "bg-white dark:bg-slate-800 shadow text-indigo-600" : "text-slate-500"}">📦 Lote JSON</button>
       </div>
       ${body}
     `;
@@ -690,7 +759,8 @@ window.LeiSecaModule = (() => {
     getDueCount: () => getDueQuestions(false).length,
     setSubTab(t) { subTab = t; player = null; stopTimers(); App.render(); },
     selectDisc(id) { selectedDisc = id; App.render(); },
-    setImportMode(m) { importMode = m; App.render(); },
+    setImportMode(m) { importMode = m; lastBatchReport = null; App.render(); },
+    goBatchImport() { subTab = "importar"; importMode = "json"; lastBatchReport = null; App.render(); },
     shiftDays(d) { state.settings.simulatedDaysOffset = d === 0 ? 0 : (state.settings.simulatedDaysOffset || 0) + d; persistState(false); App.render(); },
     copyTemplate: () => UI.copyText(JSON.stringify(JSON_TEMPLATE, null, 2), "Modelo JSON Lei Seca copiado!"),
     downloadTemplate: () => UI.downloadJson(JSON_TEMPLATE, "modelo_lei_seca_vunesp.json"),
@@ -701,6 +771,23 @@ window.LeiSecaModule = (() => {
         document.getElementById("lsRawText").value = await UI.extractDocxText(f);
         UI.toast("Texto extraído do .docx!", "success");
       } catch (err) { UI.toast("Erro no .docx: " + err.message, "error"); }
+    },
+
+    async handleMultiJsonFiles(e) {
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      try {
+        UI.toast(`Processando ${files.length} arquivo(s) JSON...`, "info");
+        const payloads = await UI.readFilesAsText(files);
+        const disc = document.getElementById("lsJsonDisc")?.value || "";
+        const trailId = document.getElementById("lsJsonTrail")?.value || "";
+        const mode = document.getElementById("lsJsonMode")?.value || "append";
+        lastBatchReport = importJsonPayloads(payloads, disc, trailId, mode);
+        UI.toast(`${lastBatchReport.totalAdded} questão(ões) importada(s) em ${lastBatchReport.trailsCount} trilha(s)!`, lastBatchReport.totalAdded ? "success" : "warn");
+        App.render();
+      } catch (err) {
+        UI.toast("Erro ao ler arquivos: " + err.message, "error");
+      }
     },
 
     handleJsonFile(e, targetId) {
@@ -727,7 +814,7 @@ window.LeiSecaModule = (() => {
       selectedDisc = pendingPreview.disciplineId;
       const n = pendingPreview.trails.length;
       pendingPreview = null;
-      persistState(true);
+      persistState(true, true);
       UI.toast(`${n} trilha(s) adicionada(s)!`, "success");
       subTab = "trilhas";
       App.render();
@@ -735,12 +822,13 @@ window.LeiSecaModule = (() => {
 
     runBatchJson() {
       const raw = document.getElementById("lsJsonText")?.value.trim();
-      if (!raw) return UI.toast("Cole o JSON primeiro.", "warn");
-      try {
-        const res = importJsonBatch(raw, document.getElementById("lsJsonDisc")?.value || "", document.getElementById("lsJsonTrail")?.value || "", document.getElementById("lsJsonMode")?.value || "append");
-        UI.toast(`${res.totalAdded} questão(ões) importada(s) em ${res.trailsCount} trilha(s)!`, "success");
-        App.render();
-      } catch (err) { UI.toast("Erro JSON: " + err.message, "error"); }
+      if (!raw) return UI.toast("Cole o JSON ou selecione arquivos acima.", "warn");
+      const disc = document.getElementById("lsJsonDisc")?.value || "";
+      const trailId = document.getElementById("lsJsonTrail")?.value || "";
+      const mode = document.getElementById("lsJsonMode")?.value || "append";
+      lastBatchReport = importJsonPayloads([{ name: "Texto colado", text: raw }], disc, trailId, mode);
+      UI.toast(`${lastBatchReport.totalAdded} questão(ões) importada(s) em ${lastBatchReport.trailsCount} trilha(s)!`, lastBatchReport.totalAdded ? "success" : "warn");
+      App.render();
     },
 
     openTrailJsonModal(trailId) {
@@ -770,12 +858,10 @@ window.LeiSecaModule = (() => {
       const raw = document.getElementById("lsModalJson")?.value.trim();
       const mode = document.getElementById("lsModalMode")?.value || "append";
       if (!raw) return UI.toast("Cole o JSON.", "warn");
-      try {
-        const res = importJsonBatch(raw, "", trailId, mode);
-        UI.closeModal();
-        UI.toast(`${res.totalAdded} questão(ões) importada(s)!`, "success");
-        App.render();
-      } catch (err) { UI.toast("Erro JSON: " + err.message, "error"); }
+      const res = importJsonPayloads([{ name: "Trilha", text: raw }], "", trailId, mode);
+      UI.closeModal();
+      UI.toast(`${res.totalAdded} questão(ões) importada(s)!`, res.totalAdded ? "success" : "warn");
+      App.render();
     },
 
     openNewDiscModal() {
@@ -797,7 +883,7 @@ window.LeiSecaModule = (() => {
       const color = document.getElementById("lsNewColor")?.value || "blue";
       if (!name || !short) return UI.toast("Preencha nome e sigla.", "warn");
       ls().disciplines.push({ id: "lei_" + Date.now().toString(36), name, short, color });
-      persistState(true);
+      persistState(true, true);
       UI.closeModal();
       App.render();
     },
@@ -806,15 +892,11 @@ window.LeiSecaModule = (() => {
       if (!confirm("Excluir esta trilha e suas questões?")) return;
       ls().trails = ls().trails.filter(t => t.id !== id);
       delete ls().progress.completedTrails[id];
-      persistState(true);
+      persistState(true, true);
       App.render();
     },
 
-    clearError(qId) {
-      delete ls().progress.errors[qId];
-      persistState(true);
-      App.render();
-    },
+    clearError(qId) { delete ls().progress.errors[qId]; persistState(true); App.render(); },
 
     startReading(trailId) {
       const t = ls().trails.find(x => x.id === trailId); if (!t) return;
@@ -849,10 +931,7 @@ window.LeiSecaModule = (() => {
       const el = document.getElementById(`lsArt_${artIdx}`);
       HighlightEngine.handleHighlightClick(evt, el, (newHtml) => {
         const t = ls().trails.find(x => x.id === trailId);
-        if (t && t.articles[artIdx]) {
-          t.articles[artIdx].customHtml = newHtml;
-          persistState(true);
-        }
+        if (t && t.articles[artIdx]) { t.articles[artIdx].customHtml = newHtml; persistState(true); }
       });
     },
 

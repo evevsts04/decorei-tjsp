@@ -1,7 +1,7 @@
 // =========================================================
 // js/basicos.js — Módulo 2: Conhecimentos Básicos (TJSP)
 // 100% Independente • Conectado ao state.basicos
-// Teoria Estruturada (.docx HTML / texto) + Grifo 4 Cores + Revisão + Exercícios
+// Teoria Estruturada + Grifo 4 Cores + Importação em Lote Multi-Arquivo
 // =========================================================
 
 window.BasicosModule = (() => {
@@ -11,14 +11,12 @@ window.BasicosModule = (() => {
     modelo: "Revisão Estratégica — Conhecimentos Básicos TJSP",
     revisaoRapida: [
       {
+        disciplineId: "portugues",
+        trailId: "",
+        trilhaNumero: 1,
         titulo: "Crase antes de pronomes possessivos femininos",
         pontoChave: "Antes de pronome possessivo feminino singular (minha, tua, sua, nossa, vossa) acompanhado de substantivo, a crase é FACULTATIVA.",
-        excecao: "Pegadinha VUNESP: Se o pronome estiver no plural ('minhas amigas') e o 'a' no singular, NÃO ocorre crase (a + plural = nunca)."
-      },
-      {
-        titulo: "Regra de Três Composta",
-        pontoChave: "Isole a grandeza da incógnita (X) e compare cada outra grandeza separadamente com ela para definir se é direta ou inversamente proporcional.",
-        excecao: "Pegadinha VUNESP: Mais trabalhadores = MENOS dias (inversa). Nunca multiplique antes de inverter as razões inversas."
+        excecao: "Pegadinha VUNESP: Se o pronome estiver no plural ('minhas amigas') e o 'a' no singular, NÃO ocorre crase."
       }
     ]
   };
@@ -27,6 +25,9 @@ window.BasicosModule = (() => {
     modelo: "Exercícios Conhecimentos Básicos — Padrão VUNESP Escrevente",
     questoes: [
       {
+        disciplineId: "portugues",
+        trailId: "",
+        trilhaNumero: 1,
         dificuldade: "media",
         enunciado: "(Padrão VUNESP) Assinale a alternativa em que o acento indicativo de crase está empregado corretamente.",
         opcoes: [
@@ -39,7 +40,7 @@ window.BasicosModule = (() => {
         respostaCorreta: "B",
         correcao: "Gabarito: B (Referiu-se àquela decisão).",
         justificativa: "Quem se refere, refere-se A algo (preposição 'a') + pronome demonstrativo 'aquela' = àquela.",
-        dicaBanca: "A VUNESP cobra muito crase com 'aquele/aquela/aquilo' (troque por 'a este/a esta' para confirmar)."
+        dicaBanca: "A VUNESP cobra muito crase com 'aquele/aquela/aquilo'."
       }
     ]
   };
@@ -89,9 +90,7 @@ window.BasicosModule = (() => {
       const clone = cellEl.cloneNode(true);
       clone.querySelectorAll("script, style, iframe").forEach(n => n.remove());
       const ps = clone.querySelectorAll("p");
-      if (ps.length > 1) {
-        return Array.from(ps).map(p => p.innerHTML.trim()).filter(Boolean).join("<br>");
-      }
+      if (ps.length > 1) return Array.from(ps).map(p => p.innerHTML.trim()).filter(Boolean).join("<br>");
       return clone.innerHTML.trim() || UI.esc(clone.textContent.trim());
     },
 
@@ -99,69 +98,49 @@ window.BasicosModule = (() => {
       const doc = new DOMParser().parseFromString(html || "", "text/html");
       const nodes = [];
       let asciiBuf = [];
-
-      const flushAscii = () => {
-        if (asciiBuf.length) {
-          nodes.push({ type: "ascii", text: asciiBuf.join("\n") });
-          asciiBuf = [];
-        }
-      };
+      const flushAscii = () => { if (asciiBuf.length) { nodes.push({ type: "ascii", text: asciiBuf.join("\n") }); asciiBuf = []; } };
 
       const walk = (el) => {
         const tag = el.tagName ? el.tagName.toLowerCase() : "";
         if (!tag) return;
-
         if (/^h[1-6]$/.test(tag)) {
           flushAscii();
           const txt = el.textContent.trim();
           if (txt) nodes.push({ type: "heading", level: Number(tag[1]), html: el.innerHTML.trim(), text: txt });
           return;
         }
-
         if (tag === "pre") {
           flushAscii();
           const txt = el.textContent.replace(/\r\n/g, "\n");
           if (txt.trim()) nodes.push({ type: "ascii", text: txt });
           return;
         }
-
         if (tag === "ul" || tag === "ol") {
           flushAscii();
-          const items = Array.from(el.children)
-            .filter(c => c.tagName?.toLowerCase() === "li")
-            .map(li => li.innerHTML.trim())
-            .filter(Boolean);
+          const items = Array.from(el.children).filter(c => c.tagName?.toLowerCase() === "li").map(li => li.innerHTML.trim()).filter(Boolean);
           if (items.length) nodes.push({ type: "list", ordered: tag === "ol", items });
           return;
         }
-
         if (tag === "table") {
           flushAscii();
           const rows = Array.from(el.querySelectorAll("tr")).map(tr =>
-            Array.from(tr.children)
-              .filter(c => c.tagName === "TD" || c.tagName === "TH")
-              .map(cell => ({
-                isHeader: cell.tagName === "TH",
-                html: this.sanitizeCellHtml(cell),
-                text: cell.textContent.trim()
-              }))
+            Array.from(tr.children).filter(c => c.tagName === "TD" || c.tagName === "TH").map(cell => ({
+              isHeader: cell.tagName === "TH",
+              html: this.sanitizeCellHtml(cell),
+              text: cell.textContent.trim()
+            }))
           ).filter(r => r.length > 0);
           if (rows.length) nodes.push({ type: "table", rows });
           return;
         }
-
         if (tag === "p" || tag === "blockquote") {
           const text = el.textContent.replace(/\u00a0/g, " ");
           if (!text.trim()) return;
-          if (this.isAsciiLine(text)) {
-            asciiBuf.push(text.replace(/\s+$/, ""));
-            return;
-          }
+          if (this.isAsciiLine(text)) { asciiBuf.push(text.replace(/\s+$/, "")); return; }
           flushAscii();
           nodes.push({ type: "paragraph", html: el.innerHTML.trim(), text: text.trim() });
           return;
         }
-
         Array.from(el.children).forEach(walk);
       };
 
@@ -173,79 +152,40 @@ window.BasicosModule = (() => {
     extractNodesFromText(rawText) {
       const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
       const nodes = [];
-      let asciiBuf = [];
-      let listBuf = [];
-
-      const flushAscii = () => {
-        if (asciiBuf.length) { nodes.push({ type: "ascii", text: asciiBuf.join("\n") }); asciiBuf = []; }
-      };
-      const flushList = () => {
-        if (listBuf.length) { nodes.push({ type: "list", ordered: false, items: listBuf }); listBuf = []; }
-      };
+      let asciiBuf = [], listBuf = [];
+      const flushAscii = () => { if (asciiBuf.length) { nodes.push({ type: "ascii", text: asciiBuf.join("\n") }); asciiBuf = []; } };
+      const flushList = () => { if (listBuf.length) { nodes.push({ type: "list", ordered: false, items: listBuf }); listBuf = []; } };
 
       for (const rawLine of lines) {
         const trimmed = rawLine.trim();
         if (!trimmed) { flushAscii(); flushList(); continue; }
-
-        if (this.isAsciiLine(rawLine)) {
-          flushList();
-          asciiBuf.push(rawLine.replace(/\s+$/, ""));
-          continue;
-        }
+        if (this.isAsciiLine(rawLine)) { flushList(); asciiBuf.push(rawLine.replace(/\s+$/, "")); continue; }
         flushAscii();
-
-        if (/^[•\-*]\s+/.test(trimmed)) {
-          listBuf.push(UI.esc(trimmed.replace(/^[•\-*]\s+/, "")));
-          continue;
-        }
+        if (/^[•\-*]\s+/.test(trimmed)) { listBuf.push(UI.esc(trimmed.replace(/^[•\-*]\s+/, ""))); continue; }
         flushList();
-
         if (/^#{1,3}\s+/.test(trimmed)) {
           const lvl = trimmed.match(/^(#{1,3})/)[1].length;
           const clean = trimmed.replace(/^#{1,3}\s+/, "");
           nodes.push({ type: "heading", level: lvl, html: UI.esc(clean), text: clean });
           continue;
         }
-
         nodes.push({ type: "paragraph", html: UI.esc(trimmed), text: trimmed });
       }
-
-      flushAscii();
-      flushList();
+      flushAscii(); flushList();
       return nodes;
     },
 
     renderNodesToHtml(nodes) {
       return (nodes || []).map(node => {
-        if (node.type === "heading") {
-          const lvl = Math.min(4, Math.max(1, node.level || 2));
-          return `<h${lvl}>${node.html}</h${lvl}>`;
-        }
-        if (node.type === "ascii") {
-          return `<pre class="theory-ascii">${UI.esc(node.text)}</pre>`;
-        }
-        if (node.type === "list") {
-          const tag = node.ordered ? "ol" : "ul";
-          return `<${tag}>${node.items.map(i => `<li>${i}</li>`).join("")}</${tag}>`;
-        }
+        if (node.type === "heading") { const lvl = Math.min(4, Math.max(1, node.level || 2)); return `<h${lvl}>${node.html}</h${lvl}>`; }
+        if (node.type === "ascii") return `<pre class="theory-ascii">${UI.esc(node.text)}</pre>`;
+        if (node.type === "list") { const tag = node.ordered ? "ol" : "ul"; return `<${tag}>${node.items.map(i => `<li>${i}</li>`).join("")}</${tag}>`; }
         if (node.type === "table") {
           const rows = node.rows || [];
-          const m = rows.length;
-          const n = rows[0]?.length || 0;
-          if (m === 1 && n === 1) {
-            const cell = rows[0][0];
-            return `<div class="theory-callout ${this.detectCalloutVariant(cell.text)}">${cell.html}</div>`;
-          }
-          if (m === 1 && n > 1) {
-            return `<div class="theory-1xn">${rows[0].map(c => `<div class="theory-1xn-card">${c.html}</div>`).join("")}</div>`;
-          }
-          const trs = rows.map((r, rIdx) => {
-            const cells = r.map(c => {
-              const tag = (c.isHeader || rIdx === 0) ? "th" : "td";
-              return `<${tag}>${c.html}</${tag}>`;
-            }).join("");
-            return `<tr>${cells}</tr>`;
-          }).join("");
+          const m = rows.length, n = rows[0]?.length || 0;
+          if (m === 1 && n === 1) return `<div class="theory-callout ${this.detectCalloutVariant(rows[0][0].text)}">${rows[0][0].html}</div>`;
+          if (m === 1 && n > 1) return `<div class="theory-1xn">${rows[0].map(c => `<div class="theory-1xn-card">${c.html}</div>`).join("")}</div>`;
+          const trs = rows.map((r, rIdx) => `<tr>${r.map(c => `<${(c.isHeader || rIdx === 0) ? "th" : "td"}>${c.html}</${(c.isHeader || rIdx === 0) ? "th" : "td"}>`).join("")}</tr>`).join("");
           return `<div class="theory-table-wrap"><table class="theory-table">${trs}</table></div>`;
         }
         const lawStyled = this.formatInlineLawPrefix(node.html, node.text);
@@ -266,9 +206,7 @@ window.BasicosModule = (() => {
       const letter = ans.trim().toUpperCase().replace(/[^A-E0-9]/g, "");
       ans = /^[A-E]$/.test(letter) ? letter.charCodeAt(0) - 65 : Number(letter);
     }
-    if (!Number.isInteger(ans) || ans < 0 || ans >= opcoes.length) {
-      throw new Error("'respostaCorreta' inválida (use A–E ou 0–4).");
-    }
+    if (!Number.isInteger(ans) || ans < 0 || ans >= opcoes.length) throw new Error("'respostaCorreta' inválida (use A–E ou 0–4).");
 
     const letter = String.fromCharCode(65 + ans);
     return {
@@ -294,6 +232,108 @@ window.BasicosModule = (() => {
       pontoChave,
       excecao
     };
+  }
+
+  // =========================================================
+  // IMPORTADOR EM LOTE MULTI-ARQUIVO (EXERCÍCIOS OU REVISÃO)
+  // =========================================================
+  function findBasicTrail(raw, defaultDisc) {
+    if (raw.trailId) {
+      const byId = bs().trails.find(t => t.id === raw.trailId);
+      if (byId) return byId;
+    }
+    const disc = String(raw.disciplineId || defaultDisc || "").trim();
+    const orderNum = Number(raw.trilhaNumero ?? raw.order ?? 0);
+    const titleHint = String(raw.tituloTrilha || raw.trailTitle || "").trim().toLowerCase();
+
+    if (disc && orderNum > 0) {
+      const byOrder = bs().trails.find(t => t.disciplineId === disc && Number(t.order) === orderNum);
+      if (byOrder) return byOrder;
+    }
+    if (disc && titleHint) {
+      const byTitle = bs().trails.find(t => t.disciplineId === disc && t.title.toLowerCase().includes(titleHint));
+      if (byTitle) return byTitle;
+    }
+    return null;
+  }
+
+  function extractBasicBatchItems(parsed, kind) {
+    if (Array.isArray(parsed)) return parsed;
+    if (kind === "questoes") {
+      if (Array.isArray(parsed.questoes)) return parsed.questoes;
+      if (Array.isArray(parsed.questions)) return parsed.questions;
+    } else {
+      if (Array.isArray(parsed.revisaoRapida)) return parsed.revisaoRapida;
+      if (Array.isArray(parsed.revisaoEstrategica)) return parsed.revisaoEstrategica;
+      if (Array.isArray(parsed.cards)) return parsed.cards;
+    }
+    if (Array.isArray(parsed.trilhas)) {
+      const flat = [];
+      parsed.trilhas.forEach(tr => {
+        const arr = kind === "questoes"
+          ? (tr.questoes || tr.questions || [])
+          : (tr.revisaoRapida || tr.revisaoEstrategica || tr.cards || []);
+        arr.forEach(item => flat.push({
+          ...item,
+          trailId: item.trailId || tr.trailId || tr.id || "",
+          disciplineId: item.disciplineId || tr.disciplineId || parsed.disciplineId || "",
+          trilhaNumero: item.trilhaNumero ?? tr.order ?? tr.trilhaNumero ?? null,
+          tituloTrilha: item.tituloTrilha || tr.title || tr.titulo || ""
+        }));
+      });
+      return flat;
+    }
+    return [];
+  }
+
+  function runBasicBatchPayloads(payloads, kind, defaultDisc, mode) {
+    let added = 0, skippedDup = 0, skippedLimit = 0, unmatched = 0;
+    const touched = new Set();
+    const grouped = new Map();
+
+    payloads.forEach(({ text }) => {
+      const parsed = JSON.parse(text);
+      const list = extractBasicBatchItems(parsed, kind);
+      list.forEach(raw => {
+        const trail = findBasicTrail(raw, defaultDisc);
+        if (!trail) { unmatched++; return; }
+        if (!grouped.has(trail.id)) grouped.set(trail.id, { trail, items: [] });
+        grouped.get(trail.id).items.push(raw);
+      });
+    });
+
+    grouped.forEach(({ trail, items }) => {
+      if (kind === "questoes") {
+        const base = mode === "replace" ? [] : [...(trail.questions || [])];
+        const keys = new Set(base.map(q => q.enunciado.toLowerCase().trim()));
+        items.forEach(raw => {
+          if (base.length >= MAX_Q_PER_TRAIL) { skippedLimit++; return; }
+          const q = normalizeQuestion(raw);
+          const k = q.enunciado.toLowerCase().trim();
+          if (keys.has(k)) { skippedDup++; return; }
+          keys.add(k);
+          base.push(q);
+          added++;
+        });
+        trail.questions = base;
+      } else {
+        const base = mode === "replace" ? [] : [...(trail.revisaoEstrategica || [])];
+        const keys = new Set(base.map(r => r.titulo.toLowerCase().trim()));
+        items.forEach(raw => {
+          const it = normalizeRevisaoItem(raw);
+          const k = it.titulo.toLowerCase().trim();
+          if (keys.has(k)) { skippedDup++; return; }
+          keys.add(k);
+          base.push(it);
+          added++;
+        });
+        trail.revisaoEstrategica = base;
+      }
+      touched.add(trail.id);
+    });
+
+    if (added > 0) persistState(true, true);
+    return { added, skippedDup, skippedLimit, unmatched, trailsCount: touched.size };
   }
 
   // =========================================================
@@ -348,7 +388,10 @@ window.BasicosModule = (() => {
             <h2 class="font-black text-xl sm:text-2xl">📘 Conhecimentos Básicos — TJSP</h2>
             <p class="text-xs text-slate-500 dark:text-slate-400">Apostilas teóricas estruturadas (.docx/texto) com grifo em 4 cores, Revisão Estratégica e Exercícios.</p>
           </div>
-          <button onclick="BasicosModule.openNewDiscModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold shadow">➕ Nova Disciplina</button>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="BasicosModule.openBatchJsonModal('')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow">📦 Importar Lote JSON</button>
+            <button onclick="BasicosModule.openNewDiscModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold shadow">➕ Nova Disciplina</button>
+          </div>
         </div>
 
         <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
@@ -373,9 +416,7 @@ window.BasicosModule = (() => {
 
   function renderDisciplineTrails(container, discId) {
     const disc = getDisc(discId);
-    const trails = bs().trails
-      .filter(t => t.disciplineId === discId)
-      .sort((a, b) => (a.order || 0) - (b.order || 0));
+    const trails = bs().trails.filter(t => t.disciplineId === discId).sort((a, b) => (a.order || 0) - (b.order || 0));
 
     const listHtml = trails.length ? trails.map((t, idx) => {
       const done = !!bs().progress.completedTrails[t.id];
@@ -419,7 +460,6 @@ window.BasicosModule = (() => {
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3">
         <div class="text-3xl">📘</div>
         <div class="font-extrabold text-sm">Nenhuma trilha criada em ${UI.esc(disc.short)}</div>
-        <p class="text-xs text-slate-500">Crie sua primeira trilha e envie a apostila em .docx ou cole o conteúdo teórico.</p>
         <button onclick="BasicosModule.openTrailModal('${discId}')" class="px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-extrabold">➕ Nova Trilha + Apostila</button>
       </div>
     `;
@@ -428,7 +468,10 @@ window.BasicosModule = (() => {
       <div class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <button onclick="BasicosModule.selectDisc(null)" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Todas as Disciplinas</button>
-          <button onclick="BasicosModule.openTrailModal('${discId}')" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold shadow">➕ Nova Trilha + Apostila</button>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="BasicosModule.openBatchJsonModal('${discId}')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow">📦 Importar Lote JSON</button>
+            <button onclick="BasicosModule.openTrailModal('${discId}')" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold shadow">➕ Nova Trilha</button>
+          </div>
         </div>
         <div>
           <h2 class="font-black text-xl">${UI.esc(disc.name)}</h2>
@@ -439,9 +482,6 @@ window.BasicosModule = (() => {
     `;
   }
 
-  // =========================================================
-  // TELAS INTERNAS: TEORIA / REVISÃO / EXERCÍCIOS
-  // =========================================================
   function renderActiveView(container) {
     const trail = bs().trails.find(t => t.id === activeView.trailId);
     if (!trail) { activeView = null; return render(container); }
@@ -461,9 +501,7 @@ window.BasicosModule = (() => {
             <div class="flex flex-wrap items-center gap-2">
               ${hasTheory ? `
                 ${HighlightEngine.renderToolbarHtml("BasicosModule.highlightSelection", `'${trail.id}'`, "BasicosModule.clearHighlights")}
-                <button onclick="BasicosModule.toggleAutoMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">
-                  ${state.settings.showMarks ? "🎨 Auto: ON" : "🎨 Auto: OFF"}
-                </button>
+                <button onclick="BasicosModule.toggleAutoMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">${state.settings.showMarks ? "🎨 Auto: ON" : "🎨 Auto: OFF"}</button>
               ` : ""}
               <button onclick="BasicosModule.openTrailModal('${trail.disciplineId}', '${trail.id}')" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📄 Editar Apostila</button>
               <button onclick="BasicosModule.toggleComplete('${trail.id}')" class="px-3 py-1.5 rounded-xl ${bs().progress.completedTrails[trail.id] ? "bg-emerald-600 text-white" : "bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"} text-xs font-extrabold">
@@ -603,9 +641,6 @@ window.BasicosModule = (() => {
     `;
   }
 
-  // =========================================================
-  // API PÚBLICA
-  // =========================================================
   return {
     render,
     selectDisc(id) { selectedDisc = id; activeView = null; App.render(); },
@@ -619,10 +654,70 @@ window.BasicosModule = (() => {
       App.render();
     },
 
-    toggleAutoMarks() {
-      state.settings.showMarks = !state.settings.showMarks;
-      persistState(false);
-      App.render();
+    toggleAutoMarks() { state.settings.showMarks = !state.settings.showMarks; persistState(false); App.render(); },
+
+    // MODAL DE IMPORTAÇÃO EM LOTE MULTI-ARQUIVO
+    openBatchJsonModal(defaultDisc = "") {
+      const discOpts = `<option value="">Usar disciplineId do JSON</option>` +
+        bs().disciplines.map(d => `<option value="${d.id}" ${defaultDisc === d.id ? "selected" : ""}>${UI.esc(d.short)} — ${UI.esc(d.name)}</option>`).join("");
+
+      UI.openModal("📦 Importar Lote JSON — Conhecimentos Básicos", `
+        <div class="space-y-3">
+          <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-xs text-indigo-900 dark:text-indigo-200">
+            Distribui automaticamente nas trilhas usando <code>trailId</code>, <code>trilhaNumero</code> (order) ou <code>tituloTrilha</code>. Aceita vários arquivos <b>.json</b> de uma vez.
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="bsBatchKind" class="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+              <option value="questoes">🧩 Exercícios (até ${MAX_Q_PER_TRAIL}/trilha)</option>
+              <option value="revisao">⚡ Revisão Estratégica</option>
+            </select>
+            <select id="bsBatchDisc" class="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${discOpts}</select>
+            <select id="bsBatchMode" class="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+              <option value="append">Adicionar</option>
+              <option value="replace">Substituir</option>
+            </select>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+            <label class="block text-xs font-extrabold">Selecionar múltiplos arquivos .json:</label>
+            <input type="file" accept=".json,application/json" multiple onchange="BasicosModule.handleBatchFiles(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:font-bold" />
+          </div>
+          <textarea id="bsBatchText" rows="8" placeholder="Ou cole aqui o JSON do lote..." class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="BasicosModule.submitBatchText()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✅ Importar Lote Colado e Sincronizar</button>
+        </div>
+      `);
+    },
+
+    async handleBatchFiles(e) {
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      try {
+        const payloads = await UI.readFilesAsText(files);
+        const kind = document.getElementById("bsBatchKind")?.value || "questoes";
+        const disc = document.getElementById("bsBatchDisc")?.value || "";
+        const mode = document.getElementById("bsBatchMode")?.value || "append";
+        const res = runBasicBatchPayloads(payloads, kind, disc, mode);
+        UI.closeModal();
+        UI.toast(`${res.added} item(ns) importado(s) em ${res.trailsCount} trilha(s)!${res.unmatched ? ` (${res.unmatched} sem trilha)` : ""}`, res.added ? "success" : "warn");
+        App.render();
+      } catch (err) {
+        UI.toast("Erro no lote JSON: " + err.message, "error");
+      }
+    },
+
+    submitBatchText() {
+      const raw = document.getElementById("bsBatchText")?.value.trim();
+      if (!raw) return UI.toast("Cole o JSON ou selecione os arquivos acima.", "warn");
+      try {
+        const kind = document.getElementById("bsBatchKind")?.value || "questoes";
+        const disc = document.getElementById("bsBatchDisc")?.value || "";
+        const mode = document.getElementById("bsBatchMode")?.value || "append";
+        const res = runBasicBatchPayloads([{ name: "Texto", text: raw }], kind, disc, mode);
+        UI.closeModal();
+        UI.toast(`${res.added} item(ns) importado(s) em ${res.trailsCount} trilha(s)!${res.unmatched ? ` (${res.unmatched} sem trilha)` : ""}`, res.added ? "success" : "warn");
+        App.render();
+      } catch (err) {
+        UI.toast("Erro no JSON: " + err.message, "error");
+      }
     },
 
     openNewDiscModal() {
@@ -644,7 +739,7 @@ window.BasicosModule = (() => {
       const color = document.getElementById("bsDiscColor")?.value || "blue";
       if (!name || !short) return UI.toast("Preencha nome e sigla.", "warn");
       bs().disciplines.push({ id: "bas_" + Date.now().toString(36), name, short, color });
-      persistState(true);
+      persistState(true, true);
       UI.closeModal();
       App.render();
     },
@@ -704,28 +799,24 @@ window.BasicosModule = (() => {
 
       if (editTrailId) {
         const t = bs().trails.find(x => x.id === editTrailId);
-        if (t) {
-          const payload = buildTheoryPayload(t);
-          Object.assign(t, { title, summary, ...payload });
-        }
+        if (t) Object.assign(t, { title, summary, ...buildTheoryPayload(t) });
       } else {
         const order = bs().trails.filter(t => t.disciplineId === discId).length + 1;
-        const payload = buildTheoryPayload(null);
         bs().trails.push({
           id: `btr_${discId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           disciplineId: discId,
           order,
           title,
           summary,
-          ...payload,
+          ...buildTheoryPayload(null),
           revisaoEstrategica: [],
           questions: []
         });
       }
 
-      persistState(true);
+      persistState(true, true);
       UI.closeModal();
-      UI.toast("Trilha salva com formatação estruturada!", "success");
+      UI.toast("Trilha salva e sincronizada!", "success");
       App.render();
     },
 
@@ -733,7 +824,7 @@ window.BasicosModule = (() => {
       if (!confirm("Excluir esta trilha, sua apostila, revisão e exercícios?")) return;
       bs().trails = bs().trails.filter(t => t.id !== id);
       delete bs().progress.completedTrails[id];
-      persistState(true);
+      persistState(true, true);
       App.render();
     },
 
@@ -742,29 +833,23 @@ window.BasicosModule = (() => {
       const newHtml = HighlightEngine.applyManualHighlight(container, color);
       if (!newHtml) return;
       const t = bs().trails.find(x => x.id === trailId);
-      if (t) {
-        t.theoryHtml = newHtml;
-        persistState(true);
-        UI.toast("Trecho grifado e salvo!", "success");
-      }
+      if (t) { t.theoryHtml = newHtml; persistState(true); UI.toast("Trecho grifado e salvo!", "success"); }
     },
 
     onTheoryClick(evt, trailId) {
       const container = document.getElementById("theoryReaderBody");
       HighlightEngine.handleHighlightClick(evt, container, (newHtml) => {
         const t = bs().trails.find(x => x.id === trailId);
-        if (t) {
-          t.theoryHtml = newHtml;
-          persistState(true);
-        }
+        if (t) { t.theoryHtml = newHtml; persistState(true); }
       });
     },
 
     clearHighlights(trailId) {
       const t = bs().trails.find(x => x.id === trailId);
-      if (!t || !t.theoryNodes?.length) return;
+      if (!t) return;
       if (!confirm("Remover todos os grifos manuais desta apostila?")) return;
-      t.theoryHtml = HighlightEngine.applyToHtml(TheoryParser.renderNodesToHtml(t.theoryNodes));
+      const nodes = t.theoryNodes?.length ? t.theoryNodes : TheoryParser.extractNodesFromText(t.theoryRaw || "");
+      t.theoryHtml = HighlightEngine.applyToHtml(TheoryParser.renderNodesToHtml(nodes));
       persistState(true);
       UI.toast("Grifos manuais limpos.", "info");
       App.render();
@@ -802,9 +887,9 @@ window.BasicosModule = (() => {
         if (!list.length) throw new Error("Nenhum item encontrado.");
         const items = list.map(normalizeRevisaoItem);
         t.revisaoEstrategica = mode === "replace" ? items : [...(t.revisaoEstrategica || []), ...items];
-        persistState(true);
+        persistState(true, true);
         UI.closeModal();
-        UI.toast(`${items.length} card(s) de revisão importado(s)!`, "success");
+        UI.toast(`${items.length} card(s) importado(s)!`, "success");
         App.render();
       } catch (err) { UI.toast("Erro JSON: " + err.message, "error"); }
     },
@@ -854,7 +939,7 @@ window.BasicosModule = (() => {
           added++;
         }
         t.questions = base;
-        persistState(true);
+        persistState(true, true);
         UI.closeModal();
         UI.toast(`${added} exercício(s) importado(s)!`, "success");
         App.render();
