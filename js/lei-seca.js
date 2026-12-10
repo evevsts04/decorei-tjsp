@@ -79,6 +79,30 @@ window.LeiSecaModule = (() => {
             pegadinhaVunesp: "A VUNESP troca 'ter a posse' por 'valer-se da facilidade do cargo' para confundir caput com § 1º.",
             artigoRef: "Art. 312"
           }
+        ],
+        tabelasResumo: [
+          {
+            titulo: "Quadro de Penas — Peculato (Art. 312)",
+            tipo: "penas",
+            colunas: ["Modalidade", "Pena", "Efeito da Reparação do Dano"],
+            linhas: [
+              ["Peculato Doloso (caput / § 1º)", "**Reclusão**, 2 a 12 anos, e multa", "Não extingue punibilidade (pode gerar arrependimento posterior)"],
+              ["Peculato Culposo (§ 2º)", "**Detenção**, 3 meses a 1 ano", "Antes da sentença irrecorrível: **extingue**; depois: **reduz metade**"]
+            ],
+            notaVunesp: "Só o peculato culposo tem pena de detenção e extinção da punibilidade pela reparação."
+          }
+        ],
+        dinamicasAbsorcao: [
+          {
+            tipo: "fluxo",
+            titulo: "Passo a Passo: Como identificar o tipo de Peculato na questão",
+            itens: [
+              "O servidor agiu com **culpa** (negligência/imprudência) e um terceiro furtou? -> **Peculato Culposo (§ 2º)**.",
+              "O servidor **já tinha a posse** lícita do bem em razão do cargo? -> **Apropriação/Desvio (caput)**.",
+              "O servidor **não tinha a posse**, mas usou a facilidade do cargo para subtrair? -> **Peculato-Furto (§ 1º)**."
+            ],
+            dicaAplicacao: "Leia primeiro o verbo e verifique se havia posse prévia antes de olhar as alternativas."
+          }
         ]
       }
     ]
@@ -204,6 +228,8 @@ window.LeiSecaModule = (() => {
           articles: slice,
           glossarioPrevio: [],
           cartoesContraste: [],
+          tabelasResumo: [],
+          dinamicasAbsorcao: [],
           questions: []
         });
       }
@@ -295,6 +321,42 @@ window.LeiSecaModule = (() => {
       ladoB,
       pegadinhaVunesp,
       artigoRef
+    };
+  }
+
+  function normalizeTableItem(raw) {
+    const titulo = String(raw.titulo || raw.title || "Tabela Resumo").trim();
+    const tipo = String(raw.tipo || raw.categoria || "comparacao").toLowerCase().trim();
+    const colunas = Array.isArray(raw.colunas || raw.headers) ? (raw.colunas || raw.headers).map(c => String(c).trim()).filter(Boolean) : [];
+    const linhas = Array.isArray(raw.linhas || raw.rows)
+      ? (raw.linhas || raw.rows).map(r => Array.isArray(r) ? r.map(c => String(c ?? "").trim()) : []).filter(r => r.length > 0)
+      : [];
+    const notaVunesp = String(raw.notaVunesp || raw.nota || raw.pegadinha || "").trim();
+    if (!colunas.length || !linhas.length) throw new Error("Tabela precisa de 'colunas' e 'linhas'.");
+    return {
+      id: raw.id || `tb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      titulo,
+      tipo,
+      colunas,
+      linhas,
+      notaVunesp
+    };
+  }
+
+  function normalizeDinamicaItem(raw) {
+    const titulo = String(raw.titulo || raw.title || "Dinâmica de Absorção").trim();
+    const tipo = String(raw.tipo || raw.formato || "checklist").toLowerCase().trim();
+    const itens = Array.isArray(raw.itens || raw.passos || raw.regras || raw.items)
+      ? (raw.itens || raw.passos || raw.regras || raw.items).map(x => String(x).trim()).filter(Boolean)
+      : [];
+    const dicaAplicacao = String(raw.dicaAplicacao || raw.dica || raw.gatilho || "").trim();
+    if (!itens.length) throw new Error("Dinâmica de absorção precisa de 'itens' (array).");
+    return {
+      id: raw.id || `dn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      titulo,
+      tipo,
+      itens,
+      dicaAplicacao
     };
   }
 
@@ -403,17 +465,22 @@ window.LeiSecaModule = (() => {
     return { filesProcessed, totalAdded, totalSkippedDup, totalSkippedLimit, totalUnmatched, trailsCount: touched.size, errors };
   }
 
-  // Importador em lote para Glossário Prévio + Cartões de Contraste
+  // Importador em lote para Glossário + Contrastes + Tabelas + Dinâmicas
   function importApoioPayloads(rawTextList, defaultDisc = "", targetTrailId = "", mode = "append") {
-    let glossaryAdded = 0, contrastAdded = 0, skippedDup = 0, unmatched = 0, filesProcessed = 0;
+    let glossaryAdded = 0, contrastAdded = 0, tablesAdded = 0, dinamicasAdded = 0, skippedDup = 0, unmatched = 0, filesProcessed = 0;
     const touched = new Set();
     const errors = [];
 
-    const applyToTrail = (trail, glossList, contrList) => {
+    const applyToTrail = (trail, glossList, contrList, tabList, dinList) => {
       const baseG = mode === "replace" ? [] : [...(trail.glossarioPrevio || [])];
       const baseC = mode === "replace" ? [] : [...(trail.cartoesContraste || [])];
+      const baseT = mode === "replace" ? [] : [...(trail.tabelasResumo || [])];
+      const baseD = mode === "replace" ? [] : [...(trail.dinamicasAbsorcao || [])];
+
       const gKeys = new Set(baseG.map(g => g.termo.toLowerCase().trim()));
       const cKeys = new Set(baseC.map(c => c.titulo.toLowerCase().trim()));
+      const tKeys = new Set(baseT.map(t => t.titulo.toLowerCase().trim()));
+      const dKeys = new Set(baseD.map(d => d.titulo.toLowerCase().trim()));
 
       (glossList || []).forEach(raw => {
         try {
@@ -437,8 +504,32 @@ window.LeiSecaModule = (() => {
         } catch (err) { errors.push(err.message); }
       });
 
+      (tabList || []).forEach(raw => {
+        try {
+          const item = normalizeTableItem(raw);
+          const k = item.titulo.toLowerCase().trim();
+          if (tKeys.has(k)) { skippedDup++; return; }
+          tKeys.add(k);
+          baseT.push(item);
+          tablesAdded++;
+        } catch (err) { errors.push(err.message); }
+      });
+
+      (dinList || []).forEach(raw => {
+        try {
+          const item = normalizeDinamicaItem(raw);
+          const k = item.titulo.toLowerCase().trim();
+          if (dKeys.has(k)) { skippedDup++; return; }
+          dKeys.add(k);
+          baseD.push(item);
+          dinamicasAdded++;
+        } catch (err) { errors.push(err.message); }
+      });
+
       trail.glossarioPrevio = baseG;
       trail.cartoesContraste = baseC;
+      trail.tabelasResumo = baseT;
+      trail.dinamicasAbsorcao = baseD;
       touched.add(trail.id);
     };
 
@@ -447,7 +538,6 @@ window.LeiSecaModule = (() => {
         const parsed = JSON.parse(text);
         filesProcessed++;
 
-        // Formato agrupado por trilhas: { disciplineId, trilhas: [ { trailId, trilhaNumero, glossarioPrevio, cartoesContraste } ] }
         const blocks = Array.isArray(parsed)
           ? parsed
           : (Array.isArray(parsed.trilhas) ? parsed.trilhas : [parsed]);
@@ -455,12 +545,14 @@ window.LeiSecaModule = (() => {
         blocks.forEach(blk => {
           const glossList = blk.glossarioPrevio || blk.glossario_previo || blk.glossario || [];
           const contrList = blk.cartoesContraste || blk.cartoes_contraste || blk.contrastes || [];
-          if (!glossList.length && !contrList.length) return;
+          const tabList   = blk.tabelasResumo || blk.tabelas_resumo || blk.tabelas || [];
+          const dinList   = blk.dinamicasAbsorcao || blk.dinamicas_absorcao || blk.dinamicas || [];
+          if (!glossList.length && !contrList.length && !tabList.length && !dinList.length) return;
 
           if (targetTrailId) {
             const t = ls().trails.find(x => x.id === targetTrailId);
             if (!t) { unmatched++; return; }
-            applyToTrail(t, glossList, contrList);
+            applyToTrail(t, glossList, contrList, tabList, dinList);
           } else {
             const hint = {
               trailId: blk.trailId || blk.id || "",
@@ -471,7 +563,7 @@ window.LeiSecaModule = (() => {
             };
             const trail = findTargetTrail(hint, defaultDisc);
             if (!trail) { unmatched++; return; }
-            applyToTrail(trail, glossList, contrList);
+            applyToTrail(trail, glossList, contrList, tabList, dinList);
           }
         });
       } catch (err) {
@@ -479,8 +571,8 @@ window.LeiSecaModule = (() => {
       }
     });
 
-    if (glossaryAdded > 0 || contrastAdded > 0) persistState(true, true);
-    return { filesProcessed, glossaryAdded, contrastAdded, skippedDup, unmatched, trailsCount: touched.size, errors };
+    if (glossaryAdded + contrastAdded + tablesAdded + dinamicasAdded > 0) persistState(true, true);
+    return { filesProcessed, glossaryAdded, contrastAdded, tablesAdded, dinamicasAdded, skippedDup, unmatched, trailsCount: touched.size, errors };
   }
 
   // Motor SRS Ponderado pelos 482 Artigos
@@ -581,6 +673,8 @@ window.LeiSecaModule = (() => {
         const qCount = (t.questions || []).length;
         const gCount = (t.glossarioPrevio || []).length;
         const cCount = (t.cartoesContraste || []).length;
+        const tbCount = (t.tabelasResumo || []).length;
+        const dnCount = (t.dinamicasAbsorcao || []).length;
         const artCount = (t.articles || []).length;
         const hotCount = (t.articles || []).filter(a => isHot(selectedDisc, a.num)).length;
 
@@ -594,7 +688,7 @@ window.LeiSecaModule = (() => {
                   </span>
                   <span class="text-slate-500">⏱️ ${t.readingMin || 5} min • ${artCount} art.</span>
                   ${hotCount ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">🔥 ${hotCount}/${artCount} Alta Inc.</span>` : ""}
-                  ${(gCount || cCount) ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">📖 ${gCount} gloss. • ⚖️ ${cCount} contr.</span>` : ""}
+                  ${(gCount || cCount || tbCount || dnCount) ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">📖 ${gCount} • ⚖️ ${cCount}${tbCount ? ` • 📊 ${tbCount}` : ""}${dnCount ? ` • ⚡ ${dnCount}` : ""}</span>` : ""}
                   <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">🧩 ${qCount}/${MAX_Q_PER_TRAIL} quest.</span>
                 </div>
                 <h3 class="font-extrabold text-sm sm:text-base mt-1.5">${UI.esc(t.title)}</h3>
@@ -635,7 +729,7 @@ window.LeiSecaModule = (() => {
       const done = trails.filter(t => !!ls().progress.completedTrails[t.id]).length;
       const pct = trails.length ? Math.round((done / trails.length) * 100) : 0;
       const qCount = trails.reduce((s, t) => s + (t.questions || []).length, 0);
-      const apoioCount = trails.reduce((s, t) => s + (t.glossarioPrevio || []).length + (t.cartoesContraste || []).length, 0);
+      const apoioCount = trails.reduce((s, t) => s + (t.glossarioPrevio || []).length + (t.cartoesContraste || []).length + (t.tabelasResumo || []).length + (t.dinamicasAbsorcao || []).length, 0);
       return `
         <div onclick="LeiSecaModule.selectDisc('${d.id}')" class="cursor-pointer rounded-2xl border ${st.border} ${st.bg} p-4 hover:shadow-md transition flex flex-col justify-between gap-3">
           <div>
@@ -715,7 +809,7 @@ window.LeiSecaModule = (() => {
     const apoioReportHtml = lastApoioReport ? `
       <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs space-y-1">
         <div class="font-extrabold text-emerald-800 dark:text-emerald-200">
-          ✅ Camada prévia importada: <b>${lastApoioReport.glossaryAdded}</b> termo(s) no glossário e <b>${lastApoioReport.contrastAdded}</b> cartão(ões) de contraste em <b>${lastApoioReport.trailsCount}</b> trilha(s).
+          ✅ Camada prévia importada em <b>${lastApoioReport.trailsCount}</b> trilha(s): <b>${lastApoioReport.glossaryAdded}</b> gloss. • <b>${lastApoioReport.contrastAdded}</b> contr. • <b>${lastApoioReport.tablesAdded || 0}</b> tab. • <b>${lastApoioReport.dinamicasAdded || 0}</b> din.
         </div>
         <div class="text-slate-600 dark:text-slate-300">
           Duplicados ignorados: <b>${lastApoioReport.skippedDup}</b> • Blocos sem trilha: <b class="${lastApoioReport.unmatched ? "text-rose-600" : ""}">${lastApoioReport.unmatched}</b>
@@ -841,11 +935,13 @@ window.LeiSecaModule = (() => {
     `;
   }
 
-  // Renderiza a camada de Glossário Prévio + Cartões de Contraste no topo da leitura
+  // Renderiza a camada de Glossário + Contrastes + Tabelas + Dinâmicas no topo da leitura
   function renderPreReadingLayer(trail) {
     const gloss = trail.glossarioPrevio || [];
     const contr = trail.cartoesContraste || [];
-    if (!gloss.length && !contr.length) return "";
+    const tabs  = trail.tabelasResumo || [];
+    const dins  = trail.dinamicasAbsorcao || [];
+    if (!gloss.length && !contr.length && !tabs.length && !dins.length) return "";
 
     const glossHtml = gloss.length ? `
       <div class="space-y-2">
@@ -898,15 +994,79 @@ window.LeiSecaModule = (() => {
       </div>
     ` : "";
 
+    const tabsHtml = tabs.length ? `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">📊 Tabelas de Penas, Prazos e Comparações (${tabs.length})</div>
+        <div class="space-y-3">
+          ${tabs.map(tb => `
+            <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-900/60 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">${UI.esc(tb.tipo || "quadro")}</span>
+                  <span class="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-slate-100">${UI.esc(tb.titulo)}</span>
+                </div>
+                <button onclick="LeiSecaModule.deleteTableItem('${trail.id}', '${tb.id}')" title="Remover tabela" class="text-[10px] text-slate-400 hover:text-rose-600 shrink-0">✕</button>
+              </div>
+              <div class="theory-table-wrap">
+                <table class="theory-table">
+                  <thead><tr>${tb.colunas.map(c => `<th>${UI.esc(c)}</th>`).join("")}</tr></thead>
+                  <tbody>
+                    ${tb.linhas.map(row => `<tr>${row.map((cell, ci) => `<td class="${ci === 0 ? "font-extrabold text-brand-700 dark:text-brand-300" : ""}">${formatInline(cell)}</td>`).join("")}</tr>`).join("")}
+                  </tbody>
+                </table>
+              </div>
+              ${tb.notaVunesp ? `<div class="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-800 dark:text-rose-200">⚠️ Nota VUNESP: ${formatInline(tb.notaVunesp)}</div>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : "";
+
+    const dinIcons = { mnemonico: "🧠 Mnemônico", fluxo: "🔀 Fluxo / Passo a Passo", checklist: "☑️ Checklist de Prova", linha_tempo: "⏳ Linha do Tempo", mapa_mental: "🗺️ Mapa Mental" };
+    const dinsHtml = dins.length ? `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-purple-700 dark:text-purple-300">⚡ Dinâmicas de Absorção (${dins.length})</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          ${dins.map(dn => {
+            const badge = dinIcons[dn.tipo] || `⚡ ${dn.tipo || "Dinâmica"}`;
+            const isFlow = dn.tipo === "fluxo" || dn.tipo === "linha_tempo";
+            const isCheck = dn.tipo === "checklist";
+            return `
+              <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-purple-200/80 dark:border-purple-900/60 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">${UI.esc(badge)}</span>
+                    <div class="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-slate-100 mt-1">${UI.esc(dn.titulo)}</div>
+                  </div>
+                  <button onclick="LeiSecaModule.deleteDinamicaItem('${trail.id}', '${dn.id}')" title="Remover dinâmica" class="text-[10px] text-slate-400 hover:text-rose-600 shrink-0">✕</button>
+                </div>
+                <ul class="space-y-1.5">
+                  ${dn.itens.map((it, i) => `
+                    <li class="flex items-start gap-2 text-xs leading-relaxed text-slate-700 dark:text-slate-200">
+                      <span class="shrink-0 font-black text-purple-600 dark:text-purple-400">${isFlow ? `${i + 1}.` : isCheck ? "☐" : "▸"}</span>
+                      <span>${formatInline(it)}</span>
+                    </li>
+                  `).join("")}
+                </ul>
+                ${dn.dicaAplicacao ? `<div class="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-900 dark:text-amber-200">💡 ${formatInline(dn.dicaAplicacao)}</div>` : ""}
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    ` : "";
+
     return `
       <details open class="rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/50 dark:bg-amber-950/20 overflow-hidden">
         <summary class="cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-2 text-xs sm:text-sm font-extrabold text-amber-900 dark:text-amber-200">
-          <span>🧠 Preparação Antes da Lei Seca — ${gloss.length} Glossário • ${contr.length} Contraste(s)</span>
+          <span>🧠 Preparação Antes da Lei Seca — ${gloss.length} Gloss. • ${contr.length} Contr.${tabs.length ? ` • ${tabs.length} Tab.` : ""}${dins.length ? ` • ${dins.length} Din.` : ""}</span>
           <span class="text-[11px] font-bold opacity-75">Mostrar / Recolher</span>
         </summary>
         <div class="px-4 pb-4 space-y-4">
           ${glossHtml}
           ${contrHtml}
+          ${tabsHtml}
+          ${dinsHtml}
         </div>
       </details>
     `;
@@ -1093,8 +1253,8 @@ window.LeiSecaModule = (() => {
         const trailId = document.getElementById("lsApoioTrail")?.value || "";
         const mode = document.getElementById("lsApoioMode")?.value || "append";
         lastApoioReport = importApoioPayloads(payloads, disc, trailId, mode);
-        const total = lastApoioReport.glossaryAdded + lastApoioReport.contrastAdded;
-        UI.toast(`${lastApoioReport.glossaryAdded} termo(s) e ${lastApoioReport.contrastAdded} contraste(s) importado(s)!`, total ? "success" : "warn");
+        const total = lastApoioReport.glossaryAdded + lastApoioReport.contrastAdded + lastApoioReport.tablesAdded + lastApoioReport.dinamicasAdded;
+        UI.toast(`${total} item(ns) de apoio importado(s) em ${lastApoioReport.trailsCount} trilha(s)!`, total ? "success" : "warn");
         App.render();
       } catch (err) {
         UI.toast("Erro ao ler arquivos: " + err.message, "error");
@@ -1149,8 +1309,8 @@ window.LeiSecaModule = (() => {
       const trailId = document.getElementById("lsApoioTrail")?.value || "";
       const mode = document.getElementById("lsApoioMode")?.value || "append";
       lastApoioReport = importApoioPayloads([{ name: "Texto colado", text: raw }], disc, trailId, mode);
-      const total = lastApoioReport.glossaryAdded + lastApoioReport.contrastAdded;
-      UI.toast(`${lastApoioReport.glossaryAdded} termo(s) e ${lastApoioReport.contrastAdded} contraste(s) importado(s)!`, total ? "success" : "warn");
+      const total = lastApoioReport.glossaryAdded + lastApoioReport.contrastAdded + lastApoioReport.tablesAdded + lastApoioReport.dinamicasAdded;
+      UI.toast(`${total} item(ns) de apoio importado(s) em ${lastApoioReport.trailsCount} trilha(s)!`, total ? "success" : "warn");
       App.render();
     },
 
@@ -1183,8 +1343,8 @@ window.LeiSecaModule = (() => {
       if (!raw) return UI.toast("Cole o JSON.", "warn");
       const res = importApoioPayloads([{ name: "Trilha", text: raw }], "", trailId, mode);
       UI.closeModal();
-      const total = res.glossaryAdded + res.contrastAdded;
-      UI.toast(`${res.glossaryAdded} glossário(s) e ${res.contrastAdded} contraste(s) salvo(s)!`, total ? "success" : "warn");
+      const total = res.glossaryAdded + res.contrastAdded + res.tablesAdded + res.dinamicasAdded;
+      UI.toast(`${total} item(ns) de apoio salvo(s)!`, total ? "success" : "warn");
       App.render();
     },
 
@@ -1200,6 +1360,22 @@ window.LeiSecaModule = (() => {
       const t = ls().trails.find(x => x.id === trailId);
       if (!t || !confirm("Remover este cartão de contraste?")) return;
       t.cartoesContraste = (t.cartoesContraste || []).filter(c => c.id !== cardId);
+      persistState(true, true);
+      App.render();
+    },
+
+    deleteTableItem(trailId, tabId) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t || !confirm("Remover esta tabela?")) return;
+      t.tabelasResumo = (t.tabelasResumo || []).filter(tb => tb.id !== tabId);
+      persistState(true, true);
+      App.render();
+    },
+
+    deleteDinamicaItem(trailId, dinId) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t || !confirm("Remover esta dinâmica?")) return;
+      t.dinamicasAbsorcao = (t.dinamicasAbsorcao || []).filter(dn => dn.id !== dinId);
       persistState(true, true);
       App.render();
     },
