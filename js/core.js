@@ -514,6 +514,18 @@ const CloudSync = {
     return copy;
   },
 
+  // Converte linhas de tabelasResumo de [[...]] para [{ cells: [...] }] (exigência do Firestore)
+  sanitizeLeiTrailForCloud(trail) {
+    if (!Array.isArray(trail?.tabelasResumo) || !trail.tabelasResumo.length) return trail;
+    return {
+      ...trail,
+      tabelasResumo: trail.tabelasResumo.map(tb => ({
+        ...tb,
+        linhas: (tb.linhas || []).map(row => Array.isArray(row) ? { cells: row } : row)
+      }))
+    };
+  },
+
   async syncCollection(colRef, items, sanitizeFn = null) {
     if (!items || !items.length) return;
     for (let i = 0; i < items.length; i += 350) {
@@ -587,7 +599,7 @@ const CloudSync = {
         updatedAt: syncStamp
       }, { merge: true });
 
-      await this.syncCollection(userRef.collection("trilhas"), state.leiSeca.trails);
+      await this.syncCollection(userRef.collection("trilhas"), state.leiSeca.trails, this.sanitizeLeiTrailForCloud);
       await this.syncCollection(userRef.collection("trilhas_basicas"), state.basicos.trails, this.sanitizeBasicTrailForCloud);
       await this.syncCollection(userRef.collection("flashcards"), state.flashcards.cards);
       await this.syncCollection(userRef.collection("banco_questoes"), state.banco.questions);

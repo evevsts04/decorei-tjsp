@@ -329,7 +329,9 @@ window.LeiSecaModule = (() => {
     const tipo = String(raw.tipo || raw.categoria || "comparacao").toLowerCase().trim();
     const colunas = Array.isArray(raw.colunas || raw.headers) ? (raw.colunas || raw.headers).map(c => String(c).trim()).filter(Boolean) : [];
     const linhas = Array.isArray(raw.linhas || raw.rows)
-      ? (raw.linhas || raw.rows).map(r => Array.isArray(r) ? r.map(c => String(c ?? "").trim()) : []).filter(r => r.length > 0)
+      ? (raw.linhas || raw.rows)
+          .map(r => Array.isArray(r) ? { cells: r.map(c => String(c ?? "").trim()) } : (Array.isArray(r?.cells) ? { cells: r.cells.map(c => String(c ?? "").trim()) } : null))
+          .filter(r => r && r.cells.length > 0)
       : [];
     const notaVunesp = String(raw.notaVunesp || raw.nota || raw.pegadinha || "").trim();
     if (!colunas.length || !linhas.length) throw new Error("Tabela precisa de 'colunas' e 'linhas'.");
@@ -1011,7 +1013,10 @@ window.LeiSecaModule = (() => {
                 <table class="theory-table">
                   <thead><tr>${tb.colunas.map(c => `<th>${UI.esc(c)}</th>`).join("")}</tr></thead>
                   <tbody>
-                    ${tb.linhas.map(row => `<tr>${row.map((cell, ci) => `<td class="${ci === 0 ? "font-extrabold text-brand-700 dark:text-brand-300" : ""}">${formatInline(cell)}</td>`).join("")}</tr>`).join("")}
+                    ${tb.linhas.map(row => {
+                      const cells = Array.isArray(row) ? row : (row?.cells || []);
+                      return `<tr>${cells.map((cell, ci) => `<td class="${ci === 0 ? "font-extrabold text-brand-700 dark:text-brand-300" : ""}">${formatInline(cell)}</td>`).join("")}</tr>`;
+                    }).join("")}
                   </tbody>
                 </table>
               </div>
