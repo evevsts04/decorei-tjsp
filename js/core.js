@@ -1,17 +1,18 @@
 // =========================================================
 // js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
 // Firebase Auth + IndexedDB + Firestore Fragmentado + Travas Anti-Sobrescrita
-// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas (c/ Glossário & Contrastes)
+// Sessão Única (Bloqueio Simultâneo) + Tela de Bloqueio Obrigatória (Login)
+// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas
 // =========================================================
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (OBRIGATÓRIO PARA FUNCIONAR NO CELULAR E PC DO TRABALHO)
 const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCSA6c0WG_Cm3ZY_b_zdS_8Q0mhVVS6mUk",
-  authDomain: "decoreitjsp.firebaseapp.com",
-  projectId: "decoreitjsp",
-  storageBucket: "decoreitjsp.firebasestorage.app",
-  messagingSenderId: "488268513679",
-  appId: "1:488268513679:web:d8f564b366b59329b88bfa"
+  apiKey: "COLE_SUA_API_KEY_AQUI",
+  authDomain: "SEU_PROJETO.firebaseapp.com",
+  projectId: "SEU_PROJETO",
+  storageBucket: "SEU_PROJETO.firebasestorage.app",
+  messagingSenderId: "SEU_SENDER_ID",
+  appId: "SEU_APP_ID"
 };
 
 const FIREBASE_CFG_LS_KEY = "decorei_tjsp_firebase_config";
@@ -279,28 +280,224 @@ const LocalDB = {
 };
 
 let saveTimer = null;
+let hasPendingSync = false;
+
 function persistState(syncCloud = true, immediateCloud = false) {
   state.updatedAt = Date.now();
   LocalDB.set("main_state_v3", state).catch(console.error);
 
-  // Trava 1: não envia automaticamente antes do download inicial terminar
   if (syncCloud && currentUser && db && CloudSync.cloudReady) {
+    hasPendingSync = true;
     clearTimeout(saveTimer);
     if (immediateCloud) {
       CloudSync.pushAll(true, false);
     } else {
-      saveTimer = setTimeout(() => CloudSync.pushAll(false, false), 1400);
+      saveTimer = setTimeout(() => CloudSync.pushAll(false, false), 900);
     }
   }
 }
+
+// =========================================================
+// 4B. SESSÃO ÚNICA (IMPEDE ACESSO SIMULTÂNEO) + TELA DE BLOQUEIO
+// =========================================================
+const SessionGuard = {
+  id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+  unsub: null,
+  kickedReason: "",
+
+  getDeviceLabel() {
+    const ua = navigator.userAgent || "";
+    const isMob = /Android|iPhone|iPad|Mobile/i.test(ua);
+    return isMob ? "Celular / Mobile" : "Computador (Desktop)";
+  },
+
+  async claimAndWatch(uid) {
+    if (!db || !uid) return;
+    this.stop();
+    this.kickedReason = "";
+    const ref = db.collection("users").doc(uid).collection("dados").doc("sessao_ativa");
+
+    // Registra este dispositivo como a sessão ativa exclusiva
+    await ref.set({
+      sessionId: this.id,
+      device: this.getDeviceLabel(),
+      updatedAt: Date.now()
+    });
+
+    // Monitora em tempo real: se outro dispositivo assumir, derruba esta sessão
+    this.unsub = ref.onSnapshot((doc) => {
+      if (!doc.exists || !currentUser) return;
+      const data = doc.data() || {};
+      if (data.sessionId && data.sessionId !== this.id) {
+        clearTimeout(saveTimer);
+        hasPendingSync = false;
+        CloudSync.cloudReady = false;
+        this.stop();
+        this.kickedReason = `Sua conta foi aberta em outro dispositivo (${data.device || "outro aparelho"}). Esta sessão foi encerrada para proteger seu progresso contra sobrescrita.`;
+        if (auth) auth.signOut().catch(() => {});
+      }
+    }, (err) => {
+      console.warn("Aviso listener sessao_ativa:", err);
+    });
+  },
+
+  stop() {
+    if (this.unsub) {
+      try { this.unsub(); } catch {}
+      this.unsub = null;
+    }
+  }
+};
+
+const AuthLock = {
+  mode: "login",
+
+  ensureOverlay() {
+    let el = document.getElementById("authLockScreen");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "authLockScreen";
+    el.className = "fixed inset-0 z-[60] bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto";
+    document.body.appendChild(el);
+    return el;
+  },
+
+  show(loadingMsg = "") {
+    const shell = document.getElementById("appShell");
+    if (shell) shell.classList.add("hidden");
+
+    const el = this.ensureOverlay();
+    el.classList.remove("hidden");
+
+    if (loadingMsg) {
+      el.innerHTML = `
+        <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 text-center space-y-3">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-brand-600 text-white flex items-center justify-center text-2xl font-black shadow">⚖️</div>
+          <h2 class="font-black text-lg text-slate-900 dark:text-white">Decorei TJSP</h2>
+          <p class="text-xs font-bold text-brand-600 dark:text-brand-400 animate-pulse">${UI.esc(loadingMsg)}</p>
+        </div>
+      `;
+      return;
+    }
+
+    const hasFb = !!getActiveFirebaseConfig();
+    const kickedBanner = SessionGuard.kickedReason ? `
+      <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-xs font-bold text-amber-900 dark:text-amber-200">
+        🔒 ${UI.esc(SessionGuard.kickedReason)}
+      </div>
+    ` : "";
+
+    el.innerHTML = `
+      <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+        <div class="text-center space-y-1">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-brand-600 text-white flex items-center justify-center text-2xl font-black shadow">⚖️</div>
+          <h2 class="font-black text-xl text-slate-900 dark:text-white">Decorei TJSP</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Acesso exclusivo para conta autenticada (Sessão Única).</p>
+        </div>
+
+        ${kickedBanner}
+
+        ${!hasFb ? `
+          <div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 space-y-2">
+            <div class="font-extrabold">⚠️ Firebase não configurado</div>
+            <div>Preencha <code>DEFAULT_FIREBASE_CONFIG</code> em <code>js/core.js</code> ou cole o JSON abaixo para liberar o login:</div>
+            <textarea id="lockFbCfg" rows="3" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}' class="w-full p-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-950 font-mono text-[11px]"></textarea>
+            <button onclick="AuthLock.saveInlineFbConfig()" class="w-full py-2 rounded-xl bg-rose-600 text-white font-extrabold text-xs">Salvar Firebase e Recarregar</button>
+          </div>
+        ` : `
+          <div class="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-bold">
+            <button onclick="AuthLock.setMode('login')" class="flex-1 py-1.5 rounded-lg transition ${this.mode === "login" ? "bg-white dark:bg-slate-700 shadow-sm text-brand-600 dark:text-brand-300" : "text-slate-500"}">Entrar</button>
+            <button onclick="AuthLock.setMode('signup')" class="flex-1 py-1.5 rounded-lg transition ${this.mode === "signup" ? "bg-white dark:bg-slate-700 shadow-sm text-brand-600 dark:text-brand-300" : "text-slate-500"}">Criar Conta</button>
+          </div>
+
+          <div class="space-y-2.5">
+            <input id="lockEmail" type="email" placeholder="Seu e-mail" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
+            <input id="lockPass" type="password" placeholder="Sua senha (mín. 6 caracteres)" onkeydown="if(event.key==='Enter') AuthLock.submitEmail()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
+            <div id="lockErr" class="hidden text-xs font-bold text-rose-600 dark:text-rose-400"></div>
+            <button onclick="AuthLock.submitEmail()" class="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-extrabold text-sm transition">
+              ${this.mode === "login" ? "🔐 Entrar na Plataforma" : "✨ Criar Conta e Entrar"}
+            </button>
+            <button onclick="AuthLock.loginGoogle()" class="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold text-sm transition">
+              🌐 Entrar com Google
+            </button>
+          </div>
+        `}
+      </div>
+    `;
+  },
+
+  hide() {
+    document.getElementById("authLockScreen")?.classList.add("hidden");
+    document.getElementById("appShell")?.classList.remove("hidden");
+  },
+
+  setMode(m) {
+    this.mode = m;
+    this.show();
+  },
+
+  showError(err) {
+    const el = document.getElementById("lockErr");
+    if (!el) return;
+    const map = {
+      "auth/invalid-credential": "E-mail ou senha incorretos.",
+      "auth/wrong-password": "Senha incorreta.",
+      "auth/user-not-found": "Usuário não encontrado.",
+      "auth/email-already-in-use": "Este e-mail já possui conta.",
+      "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
+      "auth/unauthorized-domain": "Domínio não autorizado no Firebase Console."
+    };
+    el.textContent = map[err?.code] || err?.message || "Erro na autenticação.";
+    el.classList.remove("hidden");
+  },
+
+  saveInlineFbConfig() {
+    const raw = document.getElementById("lockFbCfg")?.value.trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!isValidFirebaseConfig(parsed)) throw new Error("Campos obrigatórios ausentes.");
+      localStorage.setItem(FIREBASE_CFG_LS_KEY, JSON.stringify(parsed));
+      location.reload();
+    } catch (err) {
+      UI.toast("JSON inválido: " + err.message, "error");
+    }
+  },
+
+  async submitEmail() {
+    if (!auth && !initFirebase()) return this.showError({ message: "Firebase não configurado." });
+    const email = document.getElementById("lockEmail")?.value.trim();
+    const pass = document.getElementById("lockPass")?.value || "";
+    if (!email || pass.length < 6) return this.showError({ message: "Informe e-mail válido e senha (mín. 6 caracteres)." });
+    try {
+      this.show("Autenticando e baixando seus dados...");
+      if (this.mode === "login") await auth.signInWithEmailAndPassword(email, pass);
+      else await auth.createUserWithEmailAndPassword(email, pass);
+    } catch (err) {
+      this.show();
+      this.showError(err);
+    }
+  },
+
+  async loginGoogle() {
+    if (!auth && !initFirebase()) return this.showError({ message: "Firebase não configurado." });
+    try {
+      this.show("Conectando com Google...");
+      await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    } catch (err) {
+      this.show();
+      this.showError(err);
+    }
+  }
+};
 
 // =========================================================
 // 5. FIRESTORE FRAGMENTADO EM 6 SUBCOLEÇÕES + TRAVAS ANTI-SOBRESCRITA
 // =========================================================
 const CloudSync = {
   busy: false,
-  cloudReady: false,          // Trava 1: só libera push automático após pull inicial
-  lastCloudUpdatedAt: 0,      // Trava 2: última versão confirmada da nuvem
+  cloudReady: false,
+  lastCloudUpdatedAt: 0,
   lastError: null,
   lastSyncAt: null,
 
@@ -311,14 +508,12 @@ const CloudSync = {
     if (dot) dot.className = "w-2 h-2 rounded-full " + (ok ? "bg-emerald-500" : "bg-amber-400");
   },
 
-  // Remove campos redundantes para evitar estourar o limite de 1MB/doc do Firestore
   sanitizeBasicTrailForCloud(trail) {
     const copy = { ...trail };
     delete copy.theoryNodes;
     return copy;
   },
 
-  // Trava 3: Merge seguro — apenas cria/atualiza documentos, nunca apaga em lote
   async syncCollection(colRef, items, sanitizeFn = null) {
     if (!items || !items.length) return;
     for (let i = 0; i < items.length; i += 350) {
@@ -332,7 +527,6 @@ const CloudSync = {
     }
   },
 
-  // Exclusão pontual na nuvem (chame apenas quando o usuário clicar na lixeira)
   async deleteCloudDoc(collectionName, docId) {
     if (!currentUser || !db || !docId) return;
     try {
@@ -359,7 +553,6 @@ const CloudSync = {
     try {
       const userRef = db.collection("users").doc(currentUser.uid);
 
-      // Trava 2: Checagem de versão (updatedAt) antes de gravar
       if (!forceOverwrite) {
         const remoteMeta = await userRef.collection("dados").doc("meta_v3").get();
         const remoteUpdatedAt = remoteMeta.exists ? Number(remoteMeta.data()?.updatedAt || 0) : 0;
@@ -401,6 +594,7 @@ const CloudSync = {
       await this.syncCollection(userRef.collection("simulados"), state.simulados.exams);
       await this.syncCollection(userRef.collection("redacoes"), state.redacao.essays);
 
+      hasPendingSync = false;
       this.lastCloudUpdatedAt = syncStamp;
       this.lastSyncAt = syncStamp;
       this.cloudReady = true;
@@ -443,7 +637,6 @@ const CloudSync = {
       const simExams  = readSnap(simSnap);
       const redItems  = readSnap(redSnap);
 
-      // Se a nuvem estiver totalmente vazia, libera a trava e envia o local
       if (!metaDoc.exists && !leiTrails.length && !basTrails.length && !bqItems.length && !redItems.length) {
         this.cloudReady = true;
         await this.pushAll(false, true);
@@ -461,8 +654,19 @@ const CloudSync = {
 
       if (progDoc.exists) {
         const pd = progDoc.data();
-        if (pd.leiProgress) state.leiSeca.progress = { ...state.leiSeca.progress, ...pd.leiProgress };
-        if (pd.basicosProgress) state.basicos.progress = { ...state.basicos.progress, ...pd.basicosProgress };
+        if (pd.leiProgress) {
+          state.leiSeca.progress = {
+            completedTrails: { ...(pd.leiProgress.completedTrails || {}) },
+            srs: { ...(pd.leiProgress.srs || {}) },
+            errors: { ...(pd.leiProgress.errors || {}) }
+          };
+        }
+        if (pd.basicosProgress) {
+          state.basicos.progress = {
+            completedTrails: { ...(pd.basicosProgress.completedTrails || {}) },
+            srs: { ...(pd.basicosProgress.srs || {}) }
+          };
+        }
         if (pd.flashcardsSrs) state.flashcards.srs = pd.flashcardsSrs;
         if (pd.bancoHistory) state.banco.history = pd.bancoHistory;
         if (pd.bancoFavorites) state.banco.favorites = pd.bancoFavorites;
@@ -496,14 +700,17 @@ const CloudSync = {
     const cfg = getActiveFirebaseConfig();
     const localLeiQ = state.leiSeca.trails.reduce((s, t) => s + (t.questions || []).length, 0);
     const localBasQ = state.basicos.trails.reduce((s, t) => s + (t.questions || []).length, 0);
+    const localDoneLei = Object.keys(state.leiSeca.progress.completedTrails || {}).length;
+    const localDoneBas = Object.keys(state.basicos.progress.completedTrails || {}).length;
 
     UI.openModal("🔍 Diagnóstico de Sincronização (Firebase)", `
       <div class="space-y-3 text-xs">
         <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
           <div><b>Origem das chaves:</b> ${src === "code" ? '<span class="text-emerald-600 font-bold">✅ Fixas em js/core.js</span>' : src === "localStorage" ? '<span class="text-amber-600 font-bold">⚠️ Apenas neste navegador (localStorage)</span>' : '<span class="text-rose-600 font-bold">❌ Não configurado</span>'}</div>
           <div><b>Projeto Firebase:</b> <code>${UI.esc(cfg?.projectId || "—")}</code></div>
-          <div><b>Conta conectada:</b> ${currentUser ? `<span class="text-emerald-600 font-bold">${UI.esc(currentUser.email || currentUser.uid)}</span>` : '<span class="text-rose-600 font-bold">Desconectado (Modo Local)</span>'}</div>
-          <div><b>Proteção anti-sobrescrita:</b> <span class="text-emerald-600 font-bold">✅ Ativa (Trava inicial + updatedAt + Merge)</span></div>
+          <div><b>Conta conectada:</b> ${currentUser ? `<span class="text-emerald-600 font-bold">${UI.esc(currentUser.email || currentUser.uid)}</span>` : '<span class="text-rose-600 font-bold">Desconectado</span>'}</div>
+          <div><b>Sessão Única:</b> <span class="text-emerald-600 font-bold">✅ Ativa (${UI.esc(SessionGuard.getDeviceLabel())})</span></div>
+          <div><b>Trilhas concluídas (Local):</b> Lei Seca: <b>${localDoneLei}</b> • Básicos: <b>${localDoneBas}</b></div>
           ${this.lastError ? `<div class="text-rose-600 font-bold pt-1">Último erro: ${UI.esc(this.lastError)}</div>` : ""}
         </div>
         <div id="syncDiagCloudArea" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
@@ -519,7 +726,8 @@ const CloudSync = {
     if (!currentUser || !db) return;
     try {
       const userRef = db.collection("users").doc(currentUser.uid);
-      const [leiSnap, basSnap, fcSnap, bqSnap, simSnap, redSnap] = await Promise.all([
+      const [progDoc, leiSnap, basSnap, fcSnap, bqSnap, simSnap, redSnap] = await Promise.all([
+        userRef.collection("dados").doc("progresso_v3").get(),
         userRef.collection("trilhas").get(),
         userRef.collection("trilhas_basicas").get(),
         userRef.collection("flashcards").get(),
@@ -530,6 +738,9 @@ const CloudSync = {
 
       let cloudLeiQ = 0; leiSnap.forEach(d => { cloudLeiQ += (d.data().questions || []).length; });
       let cloudBasQ = 0; basSnap.forEach(d => { cloudBasQ += (d.data().questions || []).length; });
+      const pd = progDoc.exists ? progDoc.data() : {};
+      const cloudDoneLei = Object.keys(pd.leiProgress?.completedTrails || {}).length;
+      const cloudDoneBas = Object.keys(pd.basicosProgress?.completedTrails || {}).length;
 
       const area = document.getElementById("syncDiagCloudArea");
       if (area) {
@@ -538,8 +749,8 @@ const CloudSync = {
           <table class="w-full text-left border-collapse">
             <thead><tr class="border-b border-slate-200 dark:border-slate-800"><th class="py-1">Módulo</th><th class="py-1">Local</th><th class="py-1">Nuvem</th></tr></thead>
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-              <tr><td class="py-1">Trilhas Lei Seca</td><td>${state.leiSeca.trails.length} (${localLeiQ}q)</td><td><b>${leiSnap.size} (${cloudLeiQ}q)</b></td></tr>
-              <tr><td class="py-1">Trilhas Básicos</td><td>${state.basicos.trails.length} (${localBasQ}q)</td><td><b>${basSnap.size} (${cloudBasQ}q)</b></td></tr>
+              <tr><td class="py-1">Trilhas Lei Seca</td><td>${state.leiSeca.trails.length} (${localLeiQ}q • ${localDoneLei} ok)</td><td><b>${leiSnap.size} (${cloudLeiQ}q • ${cloudDoneLei} ok)</b></td></tr>
+              <tr><td class="py-1">Trilhas Básicos</td><td>${state.basicos.trails.length} (${localBasQ}q • ${localDoneBas} ok)</td><td><b>${basSnap.size} (${cloudBasQ}q • ${cloudDoneBas} ok)</b></td></tr>
               <tr><td class="py-1">Flashcards</td><td>${state.flashcards.cards.length}</td><td><b>${fcSnap.size}</b></td></tr>
               <tr><td class="py-1">Banco de Questões</td><td>${state.banco.questions.length}</td><td><b>${bqSnap.size}</b></td></tr>
               <tr><td class="py-1">Simulados</td><td>${state.simulados.exams.length}</td><td><b>${simSnap.size}</b></td></tr>
@@ -612,13 +823,9 @@ const UI = {
     document.getElementById("appModal").classList.remove("hidden");
   },
 
-  closeModal() {
-    document.getElementById("appModal")?.classList.add("hidden");
-  },
+  closeModal() { document.getElementById("appModal")?.classList.add("hidden"); },
 
-  nowMs() {
-    return Date.now() + Number(state.settings?.simulatedDaysOffset || 0) * 86400000;
-  },
+  nowMs() { return Date.now() + Number(state.settings?.simulatedDaysOffset || 0) * 86400000; },
 
   todayKey() {
     const d = new Date(this.nowMs());
@@ -738,15 +945,11 @@ const HighlightEngine = {
     return DEFAULT_HIGHLIGHT_RULES;
   },
 
-  escapeRegex(str) {
-    return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  },
+  escapeRegex(str) { return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); },
 
   buildCategoryRegex(cat) {
     const parts = [];
-    if (Array.isArray(cat.regexPadroes)) {
-      cat.regexPadroes.forEach(p => { if (p && String(p).trim()) parts.push(`(?:${p})`); });
-    }
+    if (Array.isArray(cat.regexPadroes)) cat.regexPadroes.forEach(p => { if (p && String(p).trim()) parts.push(`(?:${p})`); });
     if (Array.isArray(cat.termos)) {
       const sorted = [...cat.termos].map(t => String(t).trim()).filter(Boolean).sort((a, b) => b.length - a.length);
       sorted.forEach(t => parts.push(`\\b${this.escapeRegex(t)}\\b`));
@@ -884,91 +1087,40 @@ const HighlightEngine = {
 };
 
 // =========================================================
-// 6C. AUTENTICAÇÃO (AuthUI)
+// 6C. AUTENTICAÇÃO (AuthUI — FLUSH OBRIGATÓRIO ANTES DE SAIR)
 // =========================================================
 const AuthUI = {
-  mode: "login",
-
   openModal() {
+    if (!currentUser) return AuthLock.show();
     const modal = document.getElementById("authModal");
     const loggedBox = document.getElementById("authLoggedInfo");
     const formsBox = document.getElementById("authForms");
-    const warnBox = document.getElementById("authConfigWarning");
     const emailEl = document.getElementById("authUserEmail");
-    const errEl = document.getElementById("authError");
-    if (errEl) { errEl.classList.add("hidden"); errEl.textContent = ""; }
-
-    if (currentUser) {
-      loggedBox.classList.remove("hidden");
-      formsBox.classList.add("hidden");
-      emailEl.textContent = currentUser.email || currentUser.displayName || currentUser.uid;
-    } else {
-      loggedBox.classList.add("hidden");
-      formsBox.classList.remove("hidden");
-      warnBox.classList.toggle("hidden", !!getActiveFirebaseConfig());
-    }
-    modal.classList.remove("hidden");
+    if (loggedBox) loggedBox.classList.remove("hidden");
+    if (formsBox) formsBox.classList.add("hidden");
+    if (emailEl) emailEl.textContent = currentUser.email || currentUser.displayName || currentUser.uid;
+    modal?.classList.remove("hidden");
   },
 
   closeModal() { document.getElementById("authModal")?.classList.add("hidden"); },
 
-  setMode(m) {
-    this.mode = m;
-    const bL = document.getElementById("authModeLogin");
-    const bS = document.getElementById("authModeSignup");
-    const btn = document.getElementById("authSubmitBtn");
-    bL.className = m === "login" ? "flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 shadow-sm" : "flex-1 py-1.5 rounded-lg";
-    bS.className = m === "signup" ? "flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 shadow-sm" : "flex-1 py-1.5 rounded-lg";
-    btn.textContent = m === "login" ? "Entrar com E-mail" : "Criar Conta";
-  },
-
-  showError(err) {
-    const errEl = document.getElementById("authError");
-    if (!errEl) return;
-    const map = {
-      "auth/invalid-credential": "E-mail ou senha incorretos.",
-      "auth/wrong-password": "Senha incorreta.",
-      "auth/user-not-found": "Usuário não encontrado.",
-      "auth/email-already-in-use": "Este e-mail já possui conta.",
-      "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
-      "auth/unauthorized-domain": "Domínio não autorizado no Firebase Console."
-    };
-    errEl.textContent = map[err?.code] || err?.message || "Erro na autenticação.";
-    errEl.classList.remove("hidden");
-  },
-
-  async submitEmail() {
-    if (!auth && !initFirebase()) return this.showError({ message: "Configure suas chaves do Firebase em js/core.js." });
-    const email = document.getElementById("authEmail").value.trim();
-    const pass = document.getElementById("authPassword").value;
-    if (!email || pass.length < 6) return this.showError({ message: "Informe e-mail válido e senha (mín. 6 caracteres)." });
-    try {
-      if (this.mode === "login") await auth.signInWithEmailAndPassword(email, pass);
-      else await auth.createUserWithEmailAndPassword(email, pass);
-      UI.toast("Conectado com sucesso!", "success");
-      this.closeModal();
-    } catch (err) { this.showError(err); }
-  },
-
-  async loginGoogle() {
-    if (!auth && !initFirebase()) return this.showError({ message: "Configure suas chaves do Firebase em js/core.js." });
-    try {
-      await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
-      UI.toast("Conectado com Google!", "success");
-      this.closeModal();
-    } catch (err) { this.showError(err); }
-  },
-
-  useLocal() { this.closeModal(); CloudSync.setBadge("☁️ Modo Local", false); },
-
   async logout() {
+    clearTimeout(saveTimer);
+    // Garante envio de qualquer progresso pendente ANTES de sair da conta
+    if (currentUser && db && CloudSync.cloudReady) {
+      UI.toast("Salvando progresso na nuvem antes de sair...", "info");
+      await CloudSync.pushAll(false, false);
+    }
+    SessionGuard.stop();
+    SessionGuard.kickedReason = "";
     if (auth) await auth.signOut().catch(() => {});
     currentUser = null;
     CloudSync.cloudReady = false;
     CloudSync.lastCloudUpdatedAt = 0;
-    CloudSync.setBadge("☁️ Modo Local", false);
+    CloudSync.setBadge("🔒 Bloqueado", false);
     this.closeModal();
-    UI.toast("Sessão encerrada.", "info");
+    AuthLock.show();
+    UI.toast("Progresso salvo e sessão encerrada.", "success");
   }
 };
 
@@ -982,28 +1134,50 @@ const App = {
     state = await LocalDB.loadState();
     this.applySettingsUI();
 
+    // Bloqueia a tela imediatamente até confirmar login + download da nuvem
+    AuthLock.show("Verificando sessão...");
+
     if (initFirebase() && auth) {
       auth.onAuthStateChanged(async (user) => {
         currentUser = user || null;
         if (currentUser) {
           CloudSync.cloudReady = false;
-          CloudSync.setBadge("☁️ Conectado", true);
-          await CloudSync.pullAll(false);
+          AuthLock.show("Sincronizando dados da nuvem...");
+          try {
+            await SessionGuard.claimAndWatch(currentUser.uid);
+            await CloudSync.pullAll(false);
+            AuthLock.hide();
+            this.render();
+          } catch (err) {
+            console.error("Erro na inicialização da sessão:", err);
+            AuthLock.show();
+            AuthLock.showError(err);
+          }
         } else {
+          SessionGuard.stop();
           CloudSync.cloudReady = false;
-          CloudSync.setBadge("☁️ Modo Local", false);
+          CloudSync.setBadge("🔒 Bloqueado", false);
+          AuthLock.show();
         }
-        this.render();
       });
     } else {
-      CloudSync.setBadge("☁️ Modo Local", false);
+      CloudSync.setBadge("🔒 Bloqueado", false);
+      AuthLock.show();
     }
 
-    this.render();
+    // Se o usuário voltar à aba depois de algum tempo, envia pendências ou checa nuvem
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && hasPendingSync && currentUser && db && CloudSync.cloudReady) {
+        clearTimeout(saveTimer);
+        CloudSync.pushAll(false, false);
+      }
+    });
+
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
   },
 
   goTab(tab) {
+    if (!currentUser) return AuthLock.show();
     if (window.LeiSecaModule?.stopTimers) LeiSecaModule.stopTimers();
     if (window.SimuladosModule?.stopTimer) SimuladosModule.stopTimer();
     this.tab = tab;
@@ -1072,6 +1246,7 @@ const App = {
   },
 
   render() {
+    if (!currentUser) return AuthLock.show();
     this.updateTopStats();
     this.updateNavActive();
     const container = document.getElementById("mainContent");
@@ -1221,22 +1396,19 @@ const App = {
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="font-extrabold text-sm">☁️ Firebase & Sincronização Segura (Anti-Sobrescrita)</div>
+            <div class="font-extrabold text-sm">☁️ Firebase & Sessão Única (Anti-Sobrescrita)</div>
             <span class="text-xs font-bold ${cfgSrc === "code" ? "text-emerald-600" : cfgSrc === "localStorage" ? "text-amber-600" : "text-rose-600"}">
               ${cfgSrc === "code" ? "✅ Fixo em js/core.js" : cfgSrc === "localStorage" ? "⚠️ Só neste navegador" : "❌ Não configurado"}
             </span>
           </div>
-          ${cfgSrc === "localStorage" ? `<div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-[11px] font-semibold text-amber-800 dark:text-amber-200">⚠️ Suas chaves estão salvas apenas neste navegador. Para sincronizar no celular e no PC do trabalho, cole-as em <code>DEFAULT_FIREBASE_CONFIG</code> no arquivo <code>js/core.js</code> e publique na Vercel.</div>` : ""}
+          <div class="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200">
+            🔒 Sessão Única ativa: apenas 1 dispositivo pode ficar conectado por vez. Ao sair, o progresso é salvo na nuvem antes de encerrar.
+          </div>
           <div class="flex flex-wrap gap-2">
             <button onclick="AuthUI.openModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold">🔐 Gerenciar Conta</button>
             <button onclick="CloudSync.openDiagnosticsModal()" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">🔍 Diagnóstico Local vs. Nuvem</button>
             ${currentUser ? `<button onclick="CloudSync.syncNow()" class="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">🔄 Sincronizar Agora</button>` : ""}
           </div>
-          <details class="pt-1">
-            <summary class="text-xs font-bold cursor-pointer text-slate-500">Colar firebaseConfig em JSON (temporário neste navegador)</summary>
-            <textarea id="fbConfigTextarea" rows="4" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}' class="mt-2 w-full p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
-            <button onclick="App.saveFirebaseConfigFromUI()" class="mt-2 px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold">Salvar Configuração</button>
-          </details>
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">

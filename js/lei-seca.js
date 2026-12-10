@@ -1323,9 +1323,9 @@ window.LeiSecaModule = (() => {
       stopTimers();
       ls().progress.completedTrails[trailId] = { completedAt: UI.nowMs(), score: 100 };
       UI.touchStreak(15);
-      persistState(true);
+      persistState(true, true);
       player = null;
-      UI.toast("Leitura concluída!", "success");
+      UI.toast("Leitura concluída e sincronizada!", "success");
       App.render();
     },
 
@@ -1372,7 +1372,7 @@ window.LeiSecaModule = (() => {
             if (!ls().progress.srs[q.id]) ls().progress.srs[q.id] = { reps: 1, intervalDays: 1, nextReview: UI.nowMs() + 86400000 };
           });
           UI.touchStreak(25);
-          persistState(true);
+          persistState(true, true);
         }
         player.mode = "summary";
       }
