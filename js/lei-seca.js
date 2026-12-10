@@ -1,7 +1,7 @@
 // =========================================================
 // js/lei-seca.js — Módulo 1: Trilhas da Lei Seca (TJSP)
 // 100% Independente • Conectado ao state.leiSeca
-// HighlightEngine + Importação em Lote Multi-Arquivo + Sync Imediato
+// HighlightEngine + Glossário Prévio + Cartões de Contraste + Lote Multi-Arquivo
 // =========================================================
 
 window.LeiSecaModule = (() => {
@@ -50,11 +50,46 @@ window.LeiSecaModule = (() => {
     ]
   };
 
+  const APOIO_JSON_TEMPLATE = {
+    disciplineId: "cp",
+    trilhas: [
+      {
+        trailId: "",
+        trilhaNumero: 1,
+        artigoRef: "Art. 312",
+        glossarioPrevio: [
+          {
+            termo: "Posse em razão do cargo",
+            significado: "Disponibilidade jurídica ou material do bem público/particular confiada ao servidor por força da função.",
+            exemplo: "Escrevente que tem a guarda de valor depositado em cartório.",
+            artigoRef: "Art. 312"
+          }
+        ],
+        cartoesContraste: [
+          {
+            titulo: "Peculato-Apropriação vs. Peculato-Furto",
+            ladoA: {
+              nome: "Peculato-Apropriação (caput)",
+              regra: "O servidor JÁ TEM a posse lícita do bem em razão do cargo e passa a agir como dono."
+            },
+            ladoB: {
+              nome: "Peculato-Furto (§ 1º)",
+              regra: "O servidor NÃO TEM a posse do bem, mas se vale da facilidade do cargo para subtraí-lo."
+            },
+            pegadinhaVunesp: "A VUNESP troca 'ter a posse' por 'valer-se da facilidade do cargo' para confundir caput com § 1º.",
+            artigoRef: "Art. 312"
+          }
+        ]
+      }
+    ]
+  };
+
   let subTab = "trilhas";
   let selectedDisc = null;
-  let importMode = "lei";
+  let importMode = "lei"; // 'lei' | 'json' | 'apoio'
   let pendingPreview = null;
   let lastBatchReport = null;
+  let lastApoioReport = null;
   let player = null;
   let timerId = null;
   let secondsLeft = 0;
@@ -77,6 +112,12 @@ window.LeiSecaModule = (() => {
 
   function applyMarks(line) {
     return HighlightEngine.applyToPlainLine(line);
+  }
+
+  function formatInline(str) {
+    return UI.esc(str ?? "")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br>");
   }
 
   function renderArticleHtml(rawText) {
@@ -161,6 +202,8 @@ window.LeiSecaModule = (() => {
           hierarchy: g.hierarchy,
           readingMin: slice.length <= 4 ? 5 : 10,
           articles: slice,
+          glossarioPrevio: [],
+          cartoesContraste: [],
           questions: []
         });
       }
@@ -173,7 +216,7 @@ window.LeiSecaModule = (() => {
   }
 
   // =========================================================
-  // IMPORTADOR EM LOTE MULTI-ARQUIVO + ROTEAMENTO INTELIGENTE
+  // NORMALIZADORES: QUESTÕES, GLOSSÁRIO PRÉVIO E CARTÕES DE CONTRASTE
   // =========================================================
   function normalizeQuestion(raw, fallbackTrail) {
     const enunciado = String(raw.enunciado || raw.question || raw.texto || "").trim();
@@ -207,8 +250,55 @@ window.LeiSecaModule = (() => {
     };
   }
 
+  function normalizeGlossaryItem(raw) {
+    const termo = String(raw.termo || raw.titulo || raw.conceito || raw.palavra || "").trim();
+    const significado = String(raw.significado || raw.definicao || raw.explicacao || raw.regra || "").trim();
+    const exemplo = String(raw.exemplo || raw.aplicacao || "").trim();
+    const artigoRef = String(raw.artigoRef || raw.artigo || "").trim();
+    if (!termo || !significado) throw new Error("Item de glossário precisa de 'termo' e 'significado'.");
+    return {
+      id: raw.id || `gl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      termo,
+      significado,
+      exemplo,
+      artigoRef
+    };
+  }
+
+  function normalizeContrastCard(raw) {
+    const titulo = String(raw.titulo || raw.title || raw.comparacao || "").trim();
+    const rawA = raw.ladoA || raw.lado_a || raw.conceitoA || raw.itemA || {};
+    const rawB = raw.ladoB || raw.lado_b || raw.conceitoB || raw.itemB || {};
+
+    const ladoA = typeof rawA === "string"
+      ? { nome: "Conceito A", regra: rawA.trim() }
+      : {
+          nome: String(rawA.nome || rawA.titulo || rawA.rotulo || "Conceito A").trim(),
+          regra: String(rawA.regra || rawA.descricao || rawA.definicao || rawA.texto || "").trim()
+        };
+
+    const ladoB = typeof rawB === "string"
+      ? { nome: "Conceito B", regra: rawB.trim() }
+      : {
+          nome: String(rawB.nome || rawB.titulo || rawB.rotulo || "Conceito B").trim(),
+          regra: String(rawB.regra || rawB.descricao || rawB.definicao || rawB.texto || "").trim()
+        };
+
+    const pegadinhaVunesp = String(raw.pegadinhaVunesp || raw.pegadinha || raw.diferencaChave || raw.dica || "").trim();
+    const artigoRef = String(raw.artigoRef || raw.artigo || "").trim();
+
+    if (!ladoA.regra && !ladoB.regra) throw new Error("Cartão de contraste precisa de 'ladoA' e 'ladoB'.");
+    return {
+      id: raw.id || `cc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      titulo: titulo || `${ladoA.nome} vs. ${ladoB.nome}`,
+      ladoA,
+      ladoB,
+      pegadinhaVunesp,
+      artigoRef
+    };
+  }
+
   function extractFlatQuestions(parsed) {
-    // Suporta: [ ... ], { questoes: [...] }, ou { trilhas: [ { trailId, disciplineId, order, title, questoes: [...] } ] }
     if (Array.isArray(parsed)) return parsed;
     if (Array.isArray(parsed.questoes)) return parsed.questoes;
     if (Array.isArray(parsed.questions)) return parsed.questions;
@@ -230,7 +320,6 @@ window.LeiSecaModule = (() => {
   }
 
   function findTargetTrail(raw, defaultDisc) {
-    // 1. trailId exato
     if (raw.trailId) {
       const byId = ls().trails.find(t => t.id === raw.trailId);
       if (byId) return byId;
@@ -240,22 +329,18 @@ window.LeiSecaModule = (() => {
     const titleHint = String(raw.tituloTrilha || raw.trailTitle || "").trim().toLowerCase();
     const artNum = normalizeArtNum(raw.artigoRef || raw.artigo || raw.enunciado);
 
-    // 2. disciplineId + número da trilha (order)
     if (disc && orderNum > 0) {
       const byOrder = ls().trails.find(t => t.disciplineId === disc && Number(t.order) === orderNum);
       if (byOrder) return byOrder;
     }
-    // 3. disciplineId + artigoRef
     if (disc && artNum) {
       const byDiscArt = ls().trails.find(t => t.disciplineId === disc && (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
       if (byDiscArt) return byDiscArt;
     }
-    // 4. disciplineId + título parcial
     if (disc && titleHint) {
       const byTitle = ls().trails.find(t => t.disciplineId === disc && t.title.toLowerCase().includes(titleHint));
       if (byTitle) return byTitle;
     }
-    // 5. artigoRef em qualquer disciplina
     if (artNum) {
       const byArt = ls().trails.find(t => (t.articles || []).some(a => normalizeArtNum(a.num) === artNum));
       if (byArt) return byArt;
@@ -267,7 +352,6 @@ window.LeiSecaModule = (() => {
     let totalAdded = 0, totalSkippedDup = 0, totalSkippedLimit = 0, totalUnmatched = 0, filesProcessed = 0;
     const touched = new Set();
     const errors = [];
-
     const grouped = new Map();
 
     rawTextList.forEach(({ name, text }) => {
@@ -317,6 +401,86 @@ window.LeiSecaModule = (() => {
 
     if (totalAdded > 0) persistState(true, true);
     return { filesProcessed, totalAdded, totalSkippedDup, totalSkippedLimit, totalUnmatched, trailsCount: touched.size, errors };
+  }
+
+  // Importador em lote para Glossário Prévio + Cartões de Contraste
+  function importApoioPayloads(rawTextList, defaultDisc = "", targetTrailId = "", mode = "append") {
+    let glossaryAdded = 0, contrastAdded = 0, skippedDup = 0, unmatched = 0, filesProcessed = 0;
+    const touched = new Set();
+    const errors = [];
+
+    const applyToTrail = (trail, glossList, contrList) => {
+      const baseG = mode === "replace" ? [] : [...(trail.glossarioPrevio || [])];
+      const baseC = mode === "replace" ? [] : [...(trail.cartoesContraste || [])];
+      const gKeys = new Set(baseG.map(g => g.termo.toLowerCase().trim()));
+      const cKeys = new Set(baseC.map(c => c.titulo.toLowerCase().trim()));
+
+      (glossList || []).forEach(raw => {
+        try {
+          const item = normalizeGlossaryItem(raw);
+          const k = item.termo.toLowerCase().trim();
+          if (gKeys.has(k)) { skippedDup++; return; }
+          gKeys.add(k);
+          baseG.push(item);
+          glossaryAdded++;
+        } catch (err) { errors.push(err.message); }
+      });
+
+      (contrList || []).forEach(raw => {
+        try {
+          const item = normalizeContrastCard(raw);
+          const k = item.titulo.toLowerCase().trim();
+          if (cKeys.has(k)) { skippedDup++; return; }
+          cKeys.add(k);
+          baseC.push(item);
+          contrastAdded++;
+        } catch (err) { errors.push(err.message); }
+      });
+
+      trail.glossarioPrevio = baseG;
+      trail.cartoesContraste = baseC;
+      touched.add(trail.id);
+    };
+
+    rawTextList.forEach(({ name, text }) => {
+      try {
+        const parsed = JSON.parse(text);
+        filesProcessed++;
+
+        // Formato agrupado por trilhas: { disciplineId, trilhas: [ { trailId, trilhaNumero, glossarioPrevio, cartoesContraste } ] }
+        const blocks = Array.isArray(parsed)
+          ? parsed
+          : (Array.isArray(parsed.trilhas) ? parsed.trilhas : [parsed]);
+
+        blocks.forEach(blk => {
+          const glossList = blk.glossarioPrevio || blk.glossario_previo || blk.glossario || [];
+          const contrList = blk.cartoesContraste || blk.cartoes_contraste || blk.contrastes || [];
+          if (!glossList.length && !contrList.length) return;
+
+          if (targetTrailId) {
+            const t = ls().trails.find(x => x.id === targetTrailId);
+            if (!t) { unmatched++; return; }
+            applyToTrail(t, glossList, contrList);
+          } else {
+            const hint = {
+              trailId: blk.trailId || blk.id || "",
+              disciplineId: blk.disciplineId || parsed.disciplineId || defaultDisc,
+              trilhaNumero: blk.trilhaNumero ?? blk.order ?? null,
+              tituloTrilha: blk.tituloTrilha || blk.title || blk.titulo || "",
+              artigoRef: blk.artigoRef || glossList[0]?.artigoRef || contrList[0]?.artigoRef || ""
+            };
+            const trail = findTargetTrail(hint, defaultDisc);
+            if (!trail) { unmatched++; return; }
+            applyToTrail(trail, glossList, contrList);
+          }
+        });
+      } catch (err) {
+        errors.push(`${name || "JSON"}: ${err.message}`);
+      }
+    });
+
+    if (glossaryAdded > 0 || contrastAdded > 0) persistState(true, true);
+    return { filesProcessed, glossaryAdded, contrastAdded, skippedDup, unmatched, trailsCount: touched.size, errors };
   }
 
   // Motor SRS Ponderado pelos 482 Artigos
@@ -415,6 +579,8 @@ window.LeiSecaModule = (() => {
         const done = !!ls().progress.completedTrails[t.id];
         const unlocked = done || idx === 0 || !!ls().progress.completedTrails[trails[idx - 1].id];
         const qCount = (t.questions || []).length;
+        const gCount = (t.glossarioPrevio || []).length;
+        const cCount = (t.cartoesContraste || []).length;
         const artCount = (t.articles || []).length;
         const hotCount = (t.articles || []).filter(a => isHot(selectedDisc, a.num)).length;
 
@@ -428,6 +594,7 @@ window.LeiSecaModule = (() => {
                   </span>
                   <span class="text-slate-500">⏱️ ${t.readingMin || 5} min • ${artCount} art.</span>
                   ${hotCount ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">🔥 ${hotCount}/${artCount} Alta Inc.</span>` : ""}
+                  ${(gCount || cCount) ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">📖 ${gCount} gloss. • ⚖️ ${cCount} contr.</span>` : ""}
                   <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">🧩 ${qCount}/${MAX_Q_PER_TRAIL} quest.</span>
                 </div>
                 <h3 class="font-extrabold text-sm sm:text-base mt-1.5">${UI.esc(t.title)}</h3>
@@ -438,7 +605,8 @@ window.LeiSecaModule = (() => {
             <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-2">
               <button ${!unlocked ? "disabled" : ""} onclick="LeiSecaModule.startReading('${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${unlocked ? "bg-brand-600 hover:bg-brand-700 text-white" : "bg-slate-200 text-slate-400"}">📖 Estudar Lei</button>
               ${qCount ? `<button ${!unlocked ? "disabled" : ""} onclick="LeiSecaModule.startQuiz('trail','${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${unlocked ? "bg-indigo-600 hover:bg-indigo-700 text-white" : "bg-slate-200 text-slate-400"}">🚀 Quiz (${qCount})</button>` : ""}
-              <button onclick="LeiSecaModule.openTrailJsonModal('${t.id}')" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📥 JSON</button>
+              <button onclick="LeiSecaModule.openTrailApoioModal('${t.id}')" class="px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs font-bold">🧠 + Gloss./Contr.</button>
+              <button onclick="LeiSecaModule.openTrailJsonModal('${t.id}')" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">📥 + Quest. JSON</button>
             </div>
           </div>
         `;
@@ -449,7 +617,10 @@ window.LeiSecaModule = (() => {
         <div class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <button onclick="LeiSecaModule.selectDisc(null)" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Todas as Leis</button>
-            <button onclick="LeiSecaModule.goBatchImport()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow">📦 Importar Lote JSON</button>
+            <div class="flex flex-wrap gap-2">
+              <button onclick="LeiSecaModule.goApoioBatchImport()" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold shadow">🧠 Lote Gloss./Contr.</button>
+              <button onclick="LeiSecaModule.goBatchImport()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow">📦 Lote Questões JSON</button>
+            </div>
           </div>
           <h2 class="font-black text-xl">${UI.esc(disc.name)}</h2>
           <div class="space-y-3">${listHtml}</div>
@@ -464,6 +635,7 @@ window.LeiSecaModule = (() => {
       const done = trails.filter(t => !!ls().progress.completedTrails[t.id]).length;
       const pct = trails.length ? Math.round((done / trails.length) * 100) : 0;
       const qCount = trails.reduce((s, t) => s + (t.questions || []).length, 0);
+      const apoioCount = trails.reduce((s, t) => s + (t.glossarioPrevio || []).length + (t.cartoesContraste || []).length, 0);
       return `
         <div onclick="LeiSecaModule.selectDisc('${d.id}')" class="cursor-pointer rounded-2xl border ${st.border} ${st.bg} p-4 hover:shadow-md transition flex flex-col justify-between gap-3">
           <div>
@@ -475,7 +647,7 @@ window.LeiSecaModule = (() => {
           </div>
           <div>
             <div class="flex justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-              <span>${qCount} quest. JSON</span><span>${pct}%</span>
+              <span>${qCount}q${apoioCount ? ` • 🧠 ${apoioCount}` : ""}</span><span>${pct}%</span>
             </div>
             <div class="w-full h-1.5 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
               <div class="h-full ${st.bar}" style="width:${pct}%"></div>
@@ -489,7 +661,7 @@ window.LeiSecaModule = (() => {
       ${renderSubNav()}
       <div class="mb-4">
         <h2 class="font-black text-xl sm:text-2xl">⚖️ Lei Seca — Edital TJSP</h2>
-        <p class="text-xs text-slate-500">Leitura cirúrgica automática (JSON) + grifo manual em 4 cores + treino ativo e SRS ponderado pelos 482 artigos.</p>
+        <p class="text-xs text-slate-500">Glossário Prévio + Cartões de Contraste + leitura cirúrgica (JSON/4 cores) + SRS ponderado pelos 482 artigos.</p>
       </div>
       <div class="resp-grid-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">${cards}</div>
     `;
@@ -540,62 +712,107 @@ window.LeiSecaModule = (() => {
       </div>
     ` : "";
 
-    const body = importMode === "lei" ? `
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-bold mb-1">Legislação</label>
-            <select id="lsDiscSelect" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${discOpts}</select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold mb-1">Arquivo .docx da Lei Seca</label>
-            <input type="file" accept=".docx" onchange="LeiSecaModule.handleDocx(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-600 file:text-white file:font-bold" />
-          </div>
+    const apoioReportHtml = lastApoioReport ? `
+      <div class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-xs space-y-1">
+        <div class="font-extrabold text-emerald-800 dark:text-emerald-200">
+          ✅ Camada prévia importada: <b>${lastApoioReport.glossaryAdded}</b> termo(s) no glossário e <b>${lastApoioReport.contrastAdded}</b> cartão(ões) de contraste em <b>${lastApoioReport.trailsCount}</b> trilha(s).
         </div>
-        <label class="flex items-center gap-2 text-xs font-bold"><input id="lsSplitCheck" type="checkbox" checked /> Dividir blocos com mais de 6 artigos automaticamente</label>
-        <textarea id="lsRawText" rows="7" placeholder="Cole o texto literal da lei aqui..." class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
-        <button onclick="LeiSecaModule.previewLaw()" class="w-full py-2.5 rounded-xl bg-brand-600 text-white text-xs font-extrabold">🔍 Analisar e Auditar Trilhas</button>
-        ${pendingPreview ? `
-          <div class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 space-y-2">
-            <div class="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
-              📊 ${pendingPreview.trails.length} trilha(s) • ${pendingPreview.mappedArticles}/${pendingPreview.totalDetected || pendingPreview.mappedArticles} artigos • 🔥 ${pendingPreview.highIncidenceCount} Alta Incidência
+        <div class="text-slate-600 dark:text-slate-300">
+          Duplicados ignorados: <b>${lastApoioReport.skippedDup}</b> • Blocos sem trilha: <b class="${lastApoioReport.unmatched ? "text-rose-600" : ""}">${lastApoioReport.unmatched}</b>
+        </div>
+        ${lastApoioReport.errors?.length ? `<div class="text-rose-600 font-bold">Avisos: ${UI.esc(lastApoioReport.errors.slice(0, 3).join(" | "))}</div>` : ""}
+      </div>
+    ` : "";
+
+    let body = "";
+    if (importMode === "lei") {
+      body = `
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold mb-1">Legislação</label>
+              <select id="lsDiscSelect" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${discOpts}</select>
             </div>
-            <button onclick="LeiSecaModule.confirmLaw()" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">✅ Salvar Trilhas e Sincronizar</button>
+            <div>
+              <label class="block text-xs font-bold mb-1">Arquivo .docx da Lei Seca</label>
+              <input type="file" accept=".docx" onchange="LeiSecaModule.handleDocx(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-600 file:text-white file:font-bold" />
+            </div>
           </div>
-        ` : ""}
-      </div>
-    ` : `
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
-        <div class="flex flex-wrap justify-between gap-2">
-          <div class="text-xs font-extrabold">📦 Importação em Lote Multi-Arquivo (até ${MAX_Q_PER_TRAIL}/trilha)</div>
-          <div class="flex gap-1.5">
-            <button onclick="LeiSecaModule.copyTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
-            <button onclick="LeiSecaModule.downloadTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
+          <label class="flex items-center gap-2 text-xs font-bold"><input id="lsSplitCheck" type="checkbox" checked /> Dividir blocos com mais de 6 artigos automaticamente</label>
+          <textarea id="lsRawText" rows="7" placeholder="Cole o texto literal da lei aqui..." class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="LeiSecaModule.previewLaw()" class="w-full py-2.5 rounded-xl bg-brand-600 text-white text-xs font-extrabold">🔍 Analisar e Auditar Trilhas</button>
+          ${pendingPreview ? `
+            <div class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 space-y-2">
+              <div class="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
+                📊 ${pendingPreview.trails.length} trilha(s) • ${pendingPreview.mappedArticles}/${pendingPreview.totalDetected || pendingPreview.mappedArticles} artigos • 🔥 ${pendingPreview.highIncidenceCount} Alta Incidência
+              </div>
+              <button onclick="LeiSecaModule.confirmLaw()" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">✅ Salvar Trilhas e Sincronizar</button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    } else if (importMode === "json") {
+      body = `
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap justify-between gap-2">
+            <div class="text-xs font-extrabold">📦 Importação em Lote Multi-Arquivo — Questões (até ${MAX_Q_PER_TRAIL}/trilha)</div>
+            <div class="flex gap-1.5">
+              <button onclick="LeiSecaModule.copyTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
+              <button onclick="LeiSecaModule.downloadTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
+            </div>
           </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="lsJsonDisc" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"><option value="">Disciplina pelo JSON</option>${discOpts}</select>
+            <select id="lsJsonTrail" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${trailOpts}</select>
+            <select id="lsJsonMode" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+              <option value="append">Adicionar (até ${MAX_Q_PER_TRAIL})</option>
+              <option value="replace">Substituir</option>
+            </select>
+          </div>
+          <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 space-y-2">
+            <label class="block text-xs font-extrabold text-indigo-900 dark:text-indigo-200">⚡ Selecionar vários arquivos .json de uma vez (importação direta):</label>
+            <input type="file" accept=".json,application/json" multiple onchange="LeiSecaModule.handleMultiJsonFiles(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:font-bold" />
+          </div>
+          ${reportHtml}
+          <textarea id="lsJsonText" rows="8" placeholder='Ou cole aqui um JSON grande (lista plana ou agrupado por trilhas)...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="LeiSecaModule.runBatchJson()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✅ Importar JSON Colado e Sincronizar</button>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <select id="lsJsonDisc" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"><option value="">Disciplina pelo JSON</option>${discOpts}</select>
-          <select id="lsJsonTrail" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${trailOpts}</select>
-          <select id="lsJsonMode" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
-            <option value="append">Adicionar (até ${MAX_Q_PER_TRAIL})</option>
-            <option value="replace">Substituir</option>
-          </select>
+      `;
+    } else {
+      body = `
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap justify-between gap-2">
+            <div class="text-xs font-extrabold">🧠 Importação em Lote — Glossário Prévio + Cartões de Contraste</div>
+            <div class="flex gap-1.5">
+              <button onclick="LeiSecaModule.copyApoioTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
+              <button onclick="LeiSecaModule.downloadApoioTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="lsApoioDisc" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"><option value="">Disciplina pelo JSON</option>${discOpts}</select>
+            <select id="lsApoioTrail" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">${trailOpts}</select>
+            <select id="lsApoioMode" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+              <option value="append">Adicionar</option>
+              <option value="replace">Substituir</option>
+            </select>
+          </div>
+          <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 space-y-2">
+            <label class="block text-xs font-extrabold text-amber-900 dark:text-amber-200">⚡ Selecionar vários arquivos .json de Glossário/Contraste:</label>
+            <input type="file" accept=".json,application/json" multiple onchange="LeiSecaModule.handleMultiApoioFiles(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-amber-500 file:text-slate-950 file:font-bold" />
+          </div>
+          ${apoioReportHtml}
+          <textarea id="lsApoioText" rows="8" placeholder='Ou cole aqui o JSON com glossarioPrevio e cartoesContraste (por trilha ou em lote)...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="LeiSecaModule.runBatchApoio()" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold">✅ Importar Glossário / Contrastes e Sincronizar</button>
         </div>
-        <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 space-y-2">
-          <label class="block text-xs font-extrabold text-indigo-900 dark:text-indigo-200">⚡ Selecionar vários arquivos .json de uma vez (importação direta):</label>
-          <input type="file" accept=".json,application/json" multiple onchange="LeiSecaModule.handleMultiJsonFiles(event)" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:text-white file:font-bold" />
-        </div>
-        ${reportHtml}
-        <textarea id="lsJsonText" rows="8" placeholder='Ou cole aqui um JSON grande (lista plana ou agrupado por trilhas)...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
-        <button onclick="LeiSecaModule.runBatchJson()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✅ Importar JSON Colado e Sincronizar</button>
-      </div>
-    `;
+      `;
+    }
 
     container.innerHTML = `
       ${renderSubNav()}
-      <div class="flex gap-2 bg-slate-200/70 dark:bg-slate-900 p-1 rounded-2xl max-w-md text-xs font-extrabold mb-4">
-        <button onclick="LeiSecaModule.setImportMode('lei')" class="flex-1 py-2 rounded-xl ${importMode === "lei" ? "bg-white dark:bg-slate-800 shadow text-brand-600" : "text-slate-500"}">📄 Lei Seca (.docx)</button>
-        <button onclick="LeiSecaModule.setImportMode('json')" class="flex-1 py-2 rounded-xl ${importMode === "json" ? "bg-white dark:bg-slate-800 shadow text-indigo-600" : "text-slate-500"}">📦 Lote JSON</button>
+      <div class="flex gap-1.5 bg-slate-200/70 dark:bg-slate-900 p-1 rounded-2xl max-w-xl text-xs font-extrabold mb-4">
+        <button onclick="LeiSecaModule.setImportMode('lei')" class="flex-1 py-2 rounded-xl ${importMode === "lei" ? "bg-white dark:bg-slate-800 shadow text-brand-600" : "text-slate-500"}">📄 Lei (.docx)</button>
+        <button onclick="LeiSecaModule.setImportMode('apoio')" class="flex-1 py-2 rounded-xl ${importMode === "apoio" ? "bg-white dark:bg-slate-800 shadow text-amber-600" : "text-slate-500"}">🧠 Glossário / Contr.</button>
+        <button onclick="LeiSecaModule.setImportMode('json')" class="flex-1 py-2 rounded-xl ${importMode === "json" ? "bg-white dark:bg-slate-800 shadow text-indigo-600" : "text-slate-500"}">📦 Questões JSON</button>
       </div>
       ${body}
     `;
@@ -621,6 +838,77 @@ window.LeiSecaModule = (() => {
         ${errs.length ? `<button onclick="LeiSecaModule.startQuiz('errors')" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-extrabold">🔁 Revisar (${errs.length})</button>` : ""}
       </div>
       <div class="space-y-2.5">${list}</div>
+    `;
+  }
+
+  // Renderiza a camada de Glossário Prévio + Cartões de Contraste no topo da leitura
+  function renderPreReadingLayer(trail) {
+    const gloss = trail.glossarioPrevio || [];
+    const contr = trail.cartoesContraste || [];
+    if (!gloss.length && !contr.length) return "";
+
+    const glossHtml = gloss.length ? `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-amber-700 dark:text-amber-300">📖 Glossário Prévio (${gloss.length})</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          ${gloss.map(g => `
+            <div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-900/60 space-y-1">
+              <div class="flex items-start justify-between gap-2">
+                <div class="font-extrabold text-xs sm:text-sm text-brand-700 dark:text-brand-400">${UI.esc(g.termo)}</div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${g.artigoRef ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">${UI.esc(g.artigoRef)}</span>` : ""}
+                  <button onclick="LeiSecaModule.deleteGlossaryItem('${trail.id}', '${g.id}')" title="Remover termo" class="text-[10px] text-slate-400 hover:text-rose-600">✕</button>
+                </div>
+              </div>
+              <div class="text-xs leading-relaxed text-slate-700 dark:text-slate-200">${formatInline(g.significado)}</div>
+              ${g.exemplo ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 italic">Ex.: ${formatInline(g.exemplo)}</div>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : "";
+
+    const contrHtml = contr.length ? `
+      <div class="space-y-2">
+        <div class="text-[11px] font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">⚖️ Cartões de Contraste (${contr.length})</div>
+        <div class="space-y-2.5">
+          ${contr.map(c => `
+            <div class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-900/60 space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-slate-100">${UI.esc(c.titulo)}</div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${c.artigoRef ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">${UI.esc(c.artigoRef)}</span>` : ""}
+                  <button onclick="LeiSecaModule.deleteContrastCard('${trail.id}', '${c.id}')" title="Remover cartão" class="text-[10px] text-slate-400 hover:text-rose-600">✕</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60 text-xs space-y-0.5">
+                  <div class="font-extrabold text-blue-800 dark:text-blue-300">${UI.esc(c.ladoA?.nome || "Conceito A")}</div>
+                  <div class="leading-relaxed text-slate-700 dark:text-slate-200">${formatInline(c.ladoA?.regra || "")}</div>
+                </div>
+                <div class="p-2.5 rounded-lg bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/60 text-xs space-y-0.5">
+                  <div class="font-extrabold text-purple-800 dark:text-purple-300">${UI.esc(c.ladoB?.nome || "Conceito B")}</div>
+                  <div class="leading-relaxed text-slate-700 dark:text-slate-200">${formatInline(c.ladoB?.regra || "")}</div>
+                </div>
+              </div>
+              ${c.pegadinhaVunesp ? `<div class="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-800 dark:text-rose-200">⚠️ Pegadinha VUNESP: ${formatInline(c.pegadinhaVunesp)}</div>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : "";
+
+    return `
+      <details open class="rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/50 dark:bg-amber-950/20 overflow-hidden">
+        <summary class="cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-2 text-xs sm:text-sm font-extrabold text-amber-900 dark:text-amber-200">
+          <span>🧠 Preparação Antes da Lei Seca — ${gloss.length} Glossário • ${contr.length} Contraste(s)</span>
+          <span class="text-[11px] font-bold opacity-75">Mostrar / Recolher</span>
+        </summary>
+        <div class="px-4 pb-4 space-y-4">
+          ${glossHtml}
+          ${contrHtml}
+        </div>
+      </details>
     `;
   }
 
@@ -651,8 +939,9 @@ window.LeiSecaModule = (() => {
         <div class="space-y-4">
           <div class="flex flex-wrap justify-between gap-2">
             <button onclick="LeiSecaModule.exitPlayer()" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Voltar</button>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
               <span class="px-3 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950/50 text-brand-700 dark:text-brand-300 text-xs font-black">⏱️ <span id="lsReadTimer">${String(Math.floor(secondsLeft/60)).padStart(2,"0")}:${String(secondsLeft%60).padStart(2,"0")}</span></span>
+              <button onclick="LeiSecaModule.openTrailApoioModal('${trail.id}')" class="px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs font-bold">🧠 + Gloss./Contr.</button>
               <button onclick="LeiSecaModule.toggleMarks()" class="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">${state.settings.showMarks ? "🎨 Auto: ON" : "🎨 Auto: OFF"}</button>
             </div>
           </div>
@@ -660,6 +949,7 @@ window.LeiSecaModule = (() => {
             <div class="text-[11px] font-bold text-brand-600">${UI.esc(getDisc(trail.disciplineId).short)} • ${UI.esc(trail.hierarchy)}</div>
             <h2 class="font-extrabold text-lg mt-1">${UI.esc(trail.title)}</h2>
           </div>
+          ${renderPreReadingLayer(trail)}
           <div class="space-y-3">${artsHtml}</div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap justify-between items-center gap-2">
             <div class="text-xs font-bold">${qCount}/${MAX_Q_PER_TRAIL} questões JSON na trilha</div>
@@ -759,11 +1049,14 @@ window.LeiSecaModule = (() => {
     getDueCount: () => getDueQuestions(false).length,
     setSubTab(t) { subTab = t; player = null; stopTimers(); App.render(); },
     selectDisc(id) { selectedDisc = id; App.render(); },
-    setImportMode(m) { importMode = m; lastBatchReport = null; App.render(); },
+    setImportMode(m) { importMode = m; lastBatchReport = null; lastApoioReport = null; App.render(); },
     goBatchImport() { subTab = "importar"; importMode = "json"; lastBatchReport = null; App.render(); },
+    goApoioBatchImport() { subTab = "importar"; importMode = "apoio"; lastApoioReport = null; App.render(); },
     shiftDays(d) { state.settings.simulatedDaysOffset = d === 0 ? 0 : (state.settings.simulatedDaysOffset || 0) + d; persistState(false); App.render(); },
     copyTemplate: () => UI.copyText(JSON.stringify(JSON_TEMPLATE, null, 2), "Modelo JSON Lei Seca copiado!"),
     downloadTemplate: () => UI.downloadJson(JSON_TEMPLATE, "modelo_lei_seca_vunesp.json"),
+    copyApoioTemplate: () => UI.copyText(JSON.stringify(APOIO_JSON_TEMPLATE, null, 2), "Modelo Glossário + Contraste copiado!"),
+    downloadApoioTemplate: () => UI.downloadJson(APOIO_JSON_TEMPLATE, "modelo_glossario_contraste_lei_seca.json"),
 
     async handleDocx(e) {
       const f = e.target.files?.[0]; if (!f) return;
@@ -784,6 +1077,24 @@ window.LeiSecaModule = (() => {
         const mode = document.getElementById("lsJsonMode")?.value || "append";
         lastBatchReport = importJsonPayloads(payloads, disc, trailId, mode);
         UI.toast(`${lastBatchReport.totalAdded} questão(ões) importada(s) em ${lastBatchReport.trailsCount} trilha(s)!`, lastBatchReport.totalAdded ? "success" : "warn");
+        App.render();
+      } catch (err) {
+        UI.toast("Erro ao ler arquivos: " + err.message, "error");
+      }
+    },
+
+    async handleMultiApoioFiles(e) {
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      try {
+        UI.toast(`Processando ${files.length} arquivo(s) de Glossário/Contraste...`, "info");
+        const payloads = await UI.readFilesAsText(files);
+        const disc = document.getElementById("lsApoioDisc")?.value || "";
+        const trailId = document.getElementById("lsApoioTrail")?.value || "";
+        const mode = document.getElementById("lsApoioMode")?.value || "append";
+        lastApoioReport = importApoioPayloads(payloads, disc, trailId, mode);
+        const total = lastApoioReport.glossaryAdded + lastApoioReport.contrastAdded;
+        UI.toast(`${lastApoioReport.glossaryAdded} termo(s) e ${lastApoioReport.contrastAdded} contraste(s) importado(s)!`, total ? "success" : "warn");
         App.render();
       } catch (err) {
         UI.toast("Erro ao ler arquivos: " + err.message, "error");
@@ -828,6 +1139,68 @@ window.LeiSecaModule = (() => {
       const mode = document.getElementById("lsJsonMode")?.value || "append";
       lastBatchReport = importJsonPayloads([{ name: "Texto colado", text: raw }], disc, trailId, mode);
       UI.toast(`${lastBatchReport.totalAdded} questão(ões) importada(s) em ${lastBatchReport.trailsCount} trilha(s)!`, lastBatchReport.totalAdded ? "success" : "warn");
+      App.render();
+    },
+
+    runBatchApoio() {
+      const raw = document.getElementById("lsApoioText")?.value.trim();
+      if (!raw) return UI.toast("Cole o JSON ou selecione arquivos acima.", "warn");
+      const disc = document.getElementById("lsApoioDisc")?.value || "";
+      const trailId = document.getElementById("lsApoioTrail")?.value || "";
+      const mode = document.getElementById("lsApoioMode")?.value || "append";
+      lastApoioReport = importApoioPayloads([{ name: "Texto colado", text: raw }], disc, trailId, mode);
+      const total = lastApoioReport.glossaryAdded + lastApoioReport.contrastAdded;
+      UI.toast(`${lastApoioReport.glossaryAdded} termo(s) e ${lastApoioReport.contrastAdded} contraste(s) importado(s)!`, total ? "success" : "warn");
+      App.render();
+    },
+
+    openTrailApoioModal(trailId) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t) return;
+      UI.openModal(`🧠 Glossário & Contrastes — ${t.title}`, `
+        <div class="space-y-3">
+          <div class="text-xs text-slate-500">Atuais: <b>${(t.glossarioPrevio || []).length} glossário</b> • <b>${(t.cartoesContraste || []).length} contraste(s)</b></div>
+          <div class="flex flex-wrap justify-between gap-2">
+            <select id="lsApoioModalMode" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
+              <option value="append">Adicionar</option>
+              <option value="replace">Substituir</option>
+            </select>
+            <div class="flex gap-1.5">
+              <button onclick="LeiSecaModule.copyApoioTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">📋 Modelo</button>
+              <button onclick="LeiSecaModule.downloadApoioTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
+            </div>
+          </div>
+          <input type="file" accept=".json,application/json" onchange="LeiSecaModule.handleJsonFile(event,'lsApoioModalJson')" class="w-full text-xs" />
+          <textarea id="lsApoioModalJson" rows="9" placeholder='Cole o JSON com "glossarioPrevio" e/ou "cartoesContraste"...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="LeiSecaModule.submitTrailApoio('${t.id}')" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold">✅ Salvar nesta Trilha e Sincronizar</button>
+        </div>
+      `);
+    },
+
+    submitTrailApoio(trailId) {
+      const raw = document.getElementById("lsApoioModalJson")?.value.trim();
+      const mode = document.getElementById("lsApoioModalMode")?.value || "append";
+      if (!raw) return UI.toast("Cole o JSON.", "warn");
+      const res = importApoioPayloads([{ name: "Trilha", text: raw }], "", trailId, mode);
+      UI.closeModal();
+      const total = res.glossaryAdded + res.contrastAdded;
+      UI.toast(`${res.glossaryAdded} glossário(s) e ${res.contrastAdded} contraste(s) salvo(s)!`, total ? "success" : "warn");
+      App.render();
+    },
+
+    deleteGlossaryItem(trailId, itemId) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t || !confirm("Remover este termo do glossário?")) return;
+      t.glossarioPrevio = (t.glossarioPrevio || []).filter(g => g.id !== itemId);
+      persistState(true, true);
+      App.render();
+    },
+
+    deleteContrastCard(trailId, cardId) {
+      const t = ls().trails.find(x => x.id === trailId);
+      if (!t || !confirm("Remover este cartão de contraste?")) return;
+      t.cartoesContraste = (t.cartoesContraste || []).filter(c => c.id !== cardId);
+      persistState(true, true);
       App.render();
     },
 
@@ -889,9 +1262,10 @@ window.LeiSecaModule = (() => {
     },
 
     deleteTrail(id) {
-      if (!confirm("Excluir esta trilha e suas questões?")) return;
+      if (!confirm("Excluir esta trilha, seu glossário, contrastes e questões?")) return;
       ls().trails = ls().trails.filter(t => t.id !== id);
       delete ls().progress.completedTrails[id];
+      if (window.CloudSync?.deleteCloudDoc) CloudSync.deleteCloudDoc("trilhas", id);
       persistState(true, true);
       App.render();
     },

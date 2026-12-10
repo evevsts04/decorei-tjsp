@@ -1,7 +1,7 @@
 // =========================================================
 // js/core.js — Núcleo do Decorei TJSP (6 Módulos Independentes)
 // Firebase Auth + IndexedDB + Firestore Fragmentado + Travas Anti-Sobrescrita
-// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas
+// HighlightEngine (JSON Automático + 4 Cores) + Mapa das Trilhas (c/ Glossário & Contrastes)
 // =========================================================
 
 // 1. COLE SUAS CHAVES DO FIREBASE AQUI (OBRIGATÓRIO PARA FUNCIONAR NO CELULAR E PC DO TRABALHO)
@@ -1121,6 +1121,8 @@ const App = {
                 title: t.title,
                 hierarchy: t.hierarchy || "",
                 artigos: (t.articles || []).map(a => a.num),
+                qtdGlossarioAtual: (t.glossarioPrevio || []).length,
+                qtdContrastesAtual: (t.cartoesContraste || []).length,
                 qtdQuestoesAtual: (t.questions || []).length
               }));
             return { disciplineId: d.id, short: d.short, name: d.name, totalTrilhas: trails.length, trilhas: trails };
@@ -1170,7 +1172,7 @@ const App = {
       lines.push("## LEI SECA");
       map.leiSeca.forEach(d => {
         lines.push(`\n[${d.disciplineId}] ${d.name}`);
-        d.trilhas.forEach(t => lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Artigos: ${t.artigos.join(", ")} | Questões: ${t.qtdQuestoesAtual}/10`));
+        d.trilhas.forEach(t => lines.push(`- trailId: ${t.trailId} | #${t.order} ${t.title} | Artigos: ${t.artigos.join(", ")} | Gloss: ${t.qtdGlossarioAtual} | Contr: ${t.qtdContrastesAtual} | Questões: ${t.qtdQuestoesAtual}/10`));
       });
       lines.push("");
     }
@@ -1257,7 +1259,7 @@ const App = {
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
           <div>
-            <div class="font-extrabold text-sm">🗺️ Mapa das Trilhas (para gerar Questões em Lote)</div>
+            <div class="font-extrabold text-sm">🗺️ Mapa das Trilhas (para gerar Questões, Glossário e Contrastes em Lote)</div>
             <div class="text-xs text-slate-500">Exporte todas as matérias ou selecione apenas uma disciplina específica (ex.: CP, CF/88, CPP, Português).</div>
           </div>
           <select id="mapDiscFilter" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
