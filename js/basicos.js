@@ -1,23 +1,28 @@
 // =========================================================
 // js/basicos.js — Módulo 2: Conhecimentos Básicos (TJSP)
 // 100% Independente • Conectado ao state.basicos
-// Teoria Estruturada + Grifo 4 Cores + Importação em Lote Multi-Arquivo
+// Teoria Estruturada + Grifo 4 Cores + Revisão Rica/Clássica + Lote Multi-Arquivo
 // =========================================================
 
 window.BasicosModule = (() => {
   const MAX_Q_PER_TRAIL = 15;
 
   const REVISAO_JSON_TEMPLATE = {
-    modelo: "Revisão Estratégica — Conhecimentos Básicos TJSP",
-    revisaoRapida: [
-      {
-        disciplineId: "portugues",
-        trailId: "",
-        trilhaNumero: 1,
-        titulo: "Crase antes de pronomes possessivos femininos",
-        pontoChave: "Antes de pronome possessivo feminino singular (minha, tua, sua, nossa, vossa) acompanhado de substantivo, a crase é FACULTATIVA.",
-        excecao: "Pegadinha VUNESP: Se o pronome estiver no plural ('minhas amigas') e o 'a' no singular, NÃO ocorre crase."
-      }
+    titulo: "Card de Revisão Rápida — Exemplo VUNESP",
+    modulo: "Módulo 1: Tema Principal",
+    conceitos_fundamentais: {
+      formula_vunesp: "Regra central resumida em 1 frase.",
+      pegadinhas_classicas: [
+        "Pegadinha 1 que a banca costuma cobrar.",
+        "Pegadinha 2 com exceção clássica."
+      ]
+    },
+    mapa_rapido: [
+      { item: "Conceito A", regra: "Aplicação direta", gatilho: "O que checar na prova" }
+    ],
+    frases_curtas_para_nao_esquecer: [
+      "Frase-âncora 1 para memorização rápida.",
+      "Frase-âncora 2 para não cair na pegadinha."
     ]
   };
 
@@ -51,6 +56,160 @@ window.BasicosModule = (() => {
 
   const bs = () => state.basicos;
   const getDisc = (id) => bs().disciplines.find(d => d.id === id) || { id, name: id || "Disciplina", short: id || "Básico", color: "slate" };
+
+  // =========================================================
+  // MOTOR DE RENDERIZAÇÃO DE REVISÃO RÁPIDA (CLÁSSICA + RICA)
+  // =========================================================
+  const META_KEYS = new Set([
+    "id", "titulo", "title", "topico", "modulo", "module",
+    "disciplineId", "disciplina", "trailId", "trilhaNumero", "order", "tituloTrilha", "trailTitle",
+    "pontoChave", "conteudo", "regra", "resumo", "excecao", "pegadinha", "atencao",
+    "isRich", "richData"
+  ]);
+
+  function humanizeKey(key) {
+    return String(key || "")
+      .replace(/_/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^\w/, c => c.toUpperCase());
+  }
+
+  function formatInlineText(str) {
+    return UI.esc(str ?? "")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br>");
+  }
+
+  function isWarningKey(key) {
+    return /(pegadinha|excecao|excecoes|alerta|cuidado|erro|nao_esquecer|nunca_muda)/i.test(String(key || ""));
+  }
+
+  function isRichRevisaoObject(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+    const extraKeys = Object.keys(obj).filter(k => !META_KEYS.has(k));
+    return extraKeys.length > 0;
+  }
+
+  function renderRichValue(key, val) {
+    if (val === null || val === undefined || val === "") return "";
+
+    // 1. String simples
+    if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+      const warn = isWarningKey(key);
+      return `
+        <div class="p-3 rounded-xl text-xs sm:text-sm leading-relaxed ${warn ? "bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-900 dark:text-rose-200 font-semibold" : "bg-brand-50/70 dark:bg-brand-950/30 border border-brand-200 dark:border-brand-900/60 text-slate-800 dark:text-slate-100 font-semibold"}">
+          ${formatInlineText(val)}
+        </div>
+      `;
+    }
+
+    // 2. Array
+    if (Array.isArray(val)) {
+      if (!val.length) return "";
+
+      // 2A. Array de strings
+      if (val.every(item => typeof item === "string" || typeof item === "number")) {
+        const warn = isWarningKey(key);
+        return `
+          <ul class="space-y-1.5 ${warn ? "p-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50" : ""}">
+            ${val.map(line => `
+              <li class="flex items-start gap-2 text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-200">
+                <span class="shrink-0 mt-0.5 ${warn ? "text-rose-500" : "text-amber-500"}">▸</span>
+                <span>${formatInlineText(line)}</span>
+              </li>
+            `).join("")}
+          </ul>
+        `;
+      }
+
+      // 2B. Array de objetos
+      if (val.every(item => item && typeof item === "object" && !Array.isArray(item))) {
+        const cols = Object.keys(val[0]);
+        const isTableLike = cols.length >= 3 && val.length >= 4 && cols.every(c =>
+          val.every(row => String(row[c] ?? "").length <= 95)
+        );
+
+        // Renderiza como tabela compacta quando for mapa/quadro (ex: mapa_rapido_9_classes)
+        if (isTableLike) {
+          return `
+            <div class="theory-table-wrap">
+              <table class="theory-table">
+                <thead>
+                  <tr>${cols.map(c => `<th>${UI.esc(humanizeKey(c))}</th>`).join("")}</tr>
+                </thead>
+                <tbody>
+                  ${val.map(row => `
+                    <tr>${cols.map((c, idx) => `<td class="${idx === 0 ? "font-extrabold text-brand-700 dark:text-brand-300" : ""}">${formatInlineText(row[c])}</td>`).join("")}</tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
+
+        // Renderiza como sub-cards estruturados (âncoras, camaleões, passo a passo, testes)
+        return `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            ${val.map(obj => {
+              const entries = Object.entries(obj);
+              const firstVal = entries[0]?.[1];
+              const isNumberedStep = entries[0]?.[0] === "passo" && entries.length >= 2;
+              const headerText = isNumberedStep ? `Passo ${firstVal} — ${entries[1][1]}` : String(firstVal ?? "");
+              const bodyEntries = isNumberedStep ? entries.slice(2) : entries.slice(1);
+
+              return `
+                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div class="font-extrabold text-xs sm:text-sm text-brand-700 dark:text-brand-400">${formatInlineText(headerText)}</div>
+                  ${bodyEntries.map(([k, v]) => `
+                    <div class="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                      <span class="font-bold text-slate-900 dark:text-slate-100">${UI.esc(humanizeKey(k))}:</span> ${formatInlineText(v)}
+                    </div>
+                  `).join("")}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+    }
+
+    // 3. Objeto aninhado (ex: conceitos_fundamentais)
+    if (typeof val === "object") {
+      return `
+        <div class="space-y-3">
+          ${Object.entries(val).map(([subK, subV]) => `
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">${UI.esc(humanizeKey(subK))}</div>
+              ${renderRichValue(subK, subV)}
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    return "";
+  }
+
+  function renderRichCardBody(richData) {
+    if (!richData || typeof richData !== "object") return "";
+    const entries = Object.entries(richData).filter(([k]) => !META_KEYS.has(k));
+    return `
+      <div class="space-y-3 pt-1">
+        ${entries.map(([key, val], idx) => `
+          <details ${idx < 2 ? "open" : ""} class="group rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden">
+            <summary class="cursor-pointer select-none px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950/80 flex items-center justify-between gap-2 text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition">
+              <span>${isWarningKey(key) ? "⚠️ " : "📌 "}${UI.esc(humanizeKey(key))}</span>
+              <span class="text-[10px] text-slate-400 group-open:rotate-180 transition-transform">▼</span>
+            </summary>
+            <div class="p-3.5 border-t border-slate-100 dark:border-slate-800">
+              ${renderRichValue(key, val)}
+            </div>
+          </details>
+        `).join("")}
+      </div>
+    `;
+  }
 
   // =========================================================
   // PARSER LINEAR DE TEORIA (.DOCX HTML OU TEXTO COLADO)
@@ -222,12 +381,33 @@ window.BasicosModule = (() => {
   }
 
   function normalizeRevisaoItem(raw) {
+    if (!raw || typeof raw !== "object") throw new Error("Item de revisão inválido.");
+
+    // Suporte ao formato estruturado rico (ex: card_revisao_morfossintaxe_tjsp_mod01.json)
+    if (isRichRevisaoObject(raw)) {
+      const titulo = String(raw.titulo || raw.title || raw.modulo || "Card de Revisão Rápida").trim();
+      const modulo = String(raw.modulo || raw.module || "").trim();
+      const richData = {};
+      Object.entries(raw).forEach(([k, v]) => {
+        if (!META_KEYS.has(k)) richData[k] = v;
+      });
+      return {
+        id: raw.id || `rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        isRich: true,
+        titulo,
+        modulo,
+        richData
+      };
+    }
+
+    // Suporte ao formato clássico (titulo + pontoChave + excecao)
     const titulo = String(raw.titulo || raw.title || raw.topico || "").trim();
     const pontoChave = String(raw.pontoChave || raw.conteudo || raw.regra || raw.resumo || "").trim();
     const excecao = String(raw.excecao || raw.pegadinha || raw.atencao || "").trim();
     if (!titulo && !pontoChave) throw new Error("Item de revisão sem 'titulo' ou 'pontoChave'.");
     return {
       id: raw.id || `rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      isRich: false,
       titulo: titulo || "Ponto-Chave",
       pontoChave,
       excecao
@@ -257,6 +437,16 @@ window.BasicosModule = (() => {
     return null;
   }
 
+  function extractRevisaoListFromParsed(parsed) {
+    if (Array.isArray(parsed)) return parsed;
+    if (Array.isArray(parsed.revisaoRapida)) return parsed.revisaoRapida;
+    if (Array.isArray(parsed.revisaoEstrategica)) return parsed.revisaoEstrategica;
+    if (Array.isArray(parsed.cards)) return parsed.cards;
+    // Se for um único card rico (ex: card_revisao_morfossintaxe_tjsp_mod01.json)
+    if (isRichRevisaoObject(parsed) || parsed.titulo || parsed.pontoChave) return [parsed];
+    return [];
+  }
+
   function extractBasicBatchItems(parsed, kind) {
     if (Array.isArray(parsed)) return parsed;
     if (kind === "questoes") {
@@ -272,7 +462,7 @@ window.BasicosModule = (() => {
       parsed.trilhas.forEach(tr => {
         const arr = kind === "questoes"
           ? (tr.questoes || tr.questions || [])
-          : (tr.revisaoRapida || tr.revisaoEstrategica || tr.cards || []);
+          : (tr.revisaoRapida || tr.revisaoEstrategica || tr.cards || (isRichRevisaoObject(tr) ? [tr] : []));
         arr.forEach(item => flat.push({
           ...item,
           trailId: item.trailId || tr.trailId || tr.id || "",
@@ -283,6 +473,7 @@ window.BasicosModule = (() => {
       });
       return flat;
     }
+    if (kind === "revisao" && isRichRevisaoObject(parsed)) return [parsed];
     return [];
   }
 
@@ -318,10 +509,10 @@ window.BasicosModule = (() => {
         trail.questions = base;
       } else {
         const base = mode === "replace" ? [] : [...(trail.revisaoEstrategica || [])];
-        const keys = new Set(base.map(r => r.titulo.toLowerCase().trim()));
+        const keys = new Set(base.map(r => `${r.titulo}|${r.modulo || ""}`.toLowerCase().trim()));
         items.forEach(raw => {
           const it = normalizeRevisaoItem(raw);
-          const k = it.titulo.toLowerCase().trim();
+          const k = `${it.titulo}|${it.modulo || ""}`.toLowerCase().trim();
           if (keys.has(k)) { skippedDup++; return; }
           keys.add(k);
           base.push(it);
@@ -537,18 +728,40 @@ window.BasicosModule = (() => {
 
     if (activeView.mode === "revisao") {
       const items = trail.revisaoEstrategica || [];
-      const cardsHtml = items.length ? items.map((it, idx) => `
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-2.5 shadow-sm">
-          <div class="flex items-start justify-between gap-2">
-            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">⚡ Card #${idx + 1}</span>
-            <button onclick="BasicosModule.deleteRevisaoItem('${trail.id}', '${it.id}')" class="text-xs text-slate-400 hover:text-rose-600">🗑️</button>
+      const hasRichCards = items.some(it => it.isRich && it.richData);
+
+      const cardsHtml = items.length ? items.map((it, idx) => {
+        if (it.isRich && it.richData) {
+          return `
+            <div class="col-span-full bg-white dark:bg-slate-900 rounded-2xl border border-amber-300/80 dark:border-amber-800/70 p-4 sm:p-5 space-y-3 shadow-sm">
+              <div class="flex items-start justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">⚡ Card Completo #${idx + 1}</span>
+                    ${it.modulo ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">${UI.esc(it.modulo)}</span>` : ""}
+                  </div>
+                  <h3 class="font-black text-base sm:text-lg mt-1.5">${UI.esc(it.titulo)}</h3>
+                </div>
+                <button onclick="BasicosModule.deleteRevisaoItem('${trail.id}', '${it.id}')" title="Excluir card" class="text-xs text-slate-400 hover:text-rose-600 p-1">🗑️</button>
+              </div>
+              ${renderRichCardBody(it.richData)}
+            </div>
+          `;
+        }
+
+        return `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-2.5 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">⚡ Card #${idx + 1}</span>
+              <button onclick="BasicosModule.deleteRevisaoItem('${trail.id}', '${it.id}')" class="text-xs text-slate-400 hover:text-rose-600">🗑️</button>
+            </div>
+            <h3 class="font-extrabold text-sm sm:text-base">${UI.esc(it.titulo)}</h3>
+            <div class="text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line">${formatInlineText(it.pontoChave)}</div>
+            ${it.excecao ? `<div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-800 dark:text-rose-200">⚠️ ${formatInlineText(it.excecao)}</div>` : ""}
           </div>
-          <h3 class="font-extrabold text-sm sm:text-base">${UI.esc(it.titulo)}</h3>
-          <div class="text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line">${UI.esc(it.pontoChave)}</div>
-          ${it.excecao ? `<div class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-semibold text-rose-800 dark:text-rose-200">⚠️ ${UI.esc(it.excecao)}</div>` : ""}
-        </div>
-      `).join("") : `
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3">
+        `;
+      }).join("") : `
+        <div class="col-span-full bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3">
           <div class="text-3xl">⚡</div>
           <div class="font-bold text-sm">Nenhum card de Revisão Estratégica nesta trilha.</div>
           <button onclick="BasicosModule.openImportRevisaoModal('${trail.id}')" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold">📥 Importar Revisão JSON</button>
@@ -559,7 +772,10 @@ window.BasicosModule = (() => {
         <div class="space-y-4 max-w-4xl mx-auto">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <button onclick="BasicosModule.closeView()" class="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 text-xs font-bold">← Voltar às Trilhas</button>
-            <button onclick="BasicosModule.openImportRevisaoModal('${trail.id}')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold">📥 Importar Revisão JSON</button>
+            <div class="flex flex-wrap gap-2">
+              ${hasRichCards ? `<button onclick="BasicosModule.toggleAllRichDetails()" class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold">↕️ Expandir / Recolher Tudo</button>` : ""}
+              <button onclick="BasicosModule.openImportRevisaoModal('${trail.id}')" class="px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold">📥 Importar Revisão JSON</button>
+            </div>
           </div>
           <div>
             <div class="text-[11px] font-bold uppercase text-amber-600">${UI.esc(disc.short)} • Revisão Estratégica</div>
@@ -647,6 +863,13 @@ window.BasicosModule = (() => {
     openView(mode, trailId) { activeView = { mode, trailId }; App.render(); },
     closeView() { activeView = null; App.render(); },
 
+    toggleAllRichDetails() {
+      const list = Array.from(document.querySelectorAll("#mainContent details"));
+      if (!list.length) return;
+      const shouldOpen = list.some(d => !d.open);
+      list.forEach(d => { d.open = shouldOpen; });
+    },
+
     toggleComplete(trailId) {
       if (bs().progress.completedTrails[trailId]) delete bs().progress.completedTrails[trailId];
       else { bs().progress.completedTrails[trailId] = { completedAt: UI.nowMs() }; UI.touchStreak(15); }
@@ -656,7 +879,6 @@ window.BasicosModule = (() => {
 
     toggleAutoMarks() { state.settings.showMarks = !state.settings.showMarks; persistState(false); App.render(); },
 
-    // MODAL DE IMPORTAÇÃO EM LOTE MULTI-ARQUIVO
     openBatchJsonModal(defaultDisc = "") {
       const discOpts = `<option value="">Usar disciplineId do JSON</option>` +
         bs().disciplines.map(d => `<option value="${d.id}" ${defaultDisc === d.id ? "selected" : ""}>${UI.esc(d.short)} — ${UI.esc(d.name)}</option>`).join("");
@@ -664,7 +886,7 @@ window.BasicosModule = (() => {
       UI.openModal("📦 Importar Lote JSON — Conhecimentos Básicos", `
         <div class="space-y-3">
           <div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-xs text-indigo-900 dark:text-indigo-200">
-            Distribui automaticamente nas trilhas usando <code>trailId</code>, <code>trilhaNumero</code> (order) ou <code>tituloTrilha</code>. Aceita vários arquivos <b>.json</b> de uma vez.
+            Distribui automaticamente nas trilhas usando <code>trailId</code>, <code>trilhaNumero</code> (order) ou <code>tituloTrilha</code>. Aceita vários arquivos <b>.json</b> (formato clássico ou card completo estruturado).
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select id="bsBatchKind" class="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
@@ -824,6 +1046,7 @@ window.BasicosModule = (() => {
       if (!confirm("Excluir esta trilha, sua apostila, revisão e exercícios?")) return;
       bs().trails = bs().trails.filter(t => t.id !== id);
       delete bs().progress.completedTrails[id];
+      if (window.CloudSync?.deleteCloudDoc) CloudSync.deleteCloudDoc("trilhas_basicas", id);
       persistState(true, true);
       App.render();
     },
@@ -859,6 +1082,9 @@ window.BasicosModule = (() => {
       const t = bs().trails.find(x => x.id === trailId); if (!t) return;
       UI.openModal(`⚡ Revisão Estratégica — ${t.title}`, `
         <div class="space-y-3">
+          <div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-[11px] text-amber-900 dark:text-amber-200">
+            Aceita tanto o formato <b>completo estruturado</b> (com seções, tabelas, passo a passo e frases-chave) quanto o formato clássico (<code>revisaoRapida</code>).
+          </div>
           <div class="flex flex-wrap justify-between gap-2">
             <select id="bsRevMode" class="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold">
               <option value="append">Adicionar cards</option>
@@ -869,9 +1095,9 @@ window.BasicosModule = (() => {
               <button onclick="BasicosModule.downloadRevTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
             </div>
           </div>
-          <input type="file" accept=".json" onchange="BasicosModule.readFileInto(event,'bsRevJson')" class="w-full text-xs" />
-          <textarea id="bsRevJson" rows="9" placeholder='Cole aqui { "revisaoRapida": [...] } ou array [...]' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
-          <button onclick="BasicosModule.submitRevisaoJson('${t.id}')" class="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-extrabold">✅ Importar Revisão</button>
+          <input type="file" accept=".json,application/json" onchange="BasicosModule.readFileInto(event,'bsRevJson')" class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-amber-500 file:text-slate-950 file:font-bold" />
+          <textarea id="bsRevJson" rows="9" placeholder='Cole aqui o JSON do card estruturado ou { "revisaoRapida": [...] }...' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
+          <button onclick="BasicosModule.submitRevisaoJson('${t.id}')" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold">✅ Importar Revisão e Sincronizar</button>
         </div>
       `);
     },
@@ -883,8 +1109,8 @@ window.BasicosModule = (() => {
       if (!raw) return UI.toast("Cole o JSON da revisão.", "warn");
       try {
         const parsed = JSON.parse(raw);
-        const list = Array.isArray(parsed) ? parsed : (parsed.revisaoRapida || parsed.revisaoEstrategica || parsed.cards || []);
-        if (!list.length) throw new Error("Nenhum item encontrado.");
+        const list = extractRevisaoListFromParsed(parsed);
+        if (!list.length) throw new Error("Nenhum card de revisão encontrado no JSON.");
         const items = list.map(normalizeRevisaoItem);
         t.revisaoEstrategica = mode === "replace" ? items : [...(t.revisaoEstrategica || []), ...items];
         persistState(true, true);
@@ -896,8 +1122,9 @@ window.BasicosModule = (() => {
 
     deleteRevisaoItem(trailId, itemId) {
       const t = bs().trails.find(x => x.id === trailId); if (!t) return;
+      if (!confirm("Excluir este card de revisão?")) return;
       t.revisaoEstrategica = (t.revisaoEstrategica || []).filter(i => i.id !== itemId);
-      persistState(true);
+      persistState(true, true);
       App.render();
     },
 
@@ -915,7 +1142,7 @@ window.BasicosModule = (() => {
               <button onclick="BasicosModule.downloadQTemplate()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">⬇️ .json</button>
             </div>
           </div>
-          <input type="file" accept=".json" onchange="BasicosModule.readFileInto(event,'bsQJson')" class="w-full text-xs" />
+          <input type="file" accept=".json,application/json" onchange="BasicosModule.readFileInto(event,'bsQJson')" class="w-full text-xs" />
           <textarea id="bsQJson" rows="9" placeholder='Cole aqui { "questoes": [...] } ou array [...]' class="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"></textarea>
           <button onclick="BasicosModule.submitQuestoesJson('${t.id}')" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">✅ Importar Exercícios</button>
         </div>
