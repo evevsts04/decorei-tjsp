@@ -1,9 +1,10 @@
-const CACHE_NAME = "decorei-tjsp-v3.2";
+const CACHE_NAME = "decorei-tjsp-v4.2";
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
   "./js/core.js",
+  "./js/ciclo.js",
   "./js/dashboard.js",
   "./js/lei-seca.js",
   "./js/basicos.js",
